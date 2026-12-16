@@ -1,16 +1,16 @@
 import { makeRng } from "../rng";
-import type { InitContext, Outcome } from "../types";
+import type { InitContext, Outcome, Seats } from "../types";
 
 // All lengths are integer hundredths of a block unit (a block is 100 tall),
 // so stability is decided with exact integer arithmetic on every device.
 
 export type Speed = "slow" | "normal" | "fast";
 
-export type Block = { x: number; w: number; by: 0 | 1 };
+export type Block = { x: number; w: number; by: number };
 
 export type Topple = {
   /** Seat that dropped the fatal block (the loser). */
-  by: 0 | 1;
+  by: number;
   /** Level that gave way: 0 = the stone base, i = i-th dropped block. Everything above it falls. */
   level: number;
   /** -1 falls left, 1 falls right. */
@@ -20,8 +20,9 @@ export type Topple = {
 };
 
 export type State = {
-  players: [string, string];
-  first: 0 | 1;
+  /** playerIds in turn order. */
+  players: string[];
+  first: number;
   speed: Speed;
   timer: number;
   windOn: boolean;
@@ -46,13 +47,16 @@ export type Move =
 
 export const BASE: Block & { by: 0 } = { x: 0, w: 400, by: 0 };
 export const MAX_BLOCKS = 60;
-export const EVEN_WIDTH = 240;
+/** Turns until the game reaches full difficulty. */
+export const RAMP_TURNS = 24;
+/** 0 at the first drop, 1 once the tower is RAMP_TURNS tall. */
+export const rampOf = (turn: number) => Math.min(1, turn / RAMP_TURNS);
 /** Crane swings ±this many units around the middle. */
 export const CRANE_RANGE = 3.2;
 /** Most extreme x a drop may carry (units). */
 export const MAX_X = 6;
 
-export function initState(ctx: InitContext): State {
+export function initState(ctx: InitContext<Seats>): State {
   const rng = makeRng(ctx.seed);
   const mixed = ctx.settings.blocks !== "even";
   const windOn = ctx.settings.wind === true;
@@ -60,11 +64,17 @@ export function initState(ctx: InitContext): State {
   const winds: number[] = [];
   const phases: number[] = [];
   for (let i = 0; i < MAX_BLOCKS; i++) {
-    // Mixed: 1.40 .. 3.00 wide, always an even number of hundredths so halves stay integers.
-    widths.push(mixed ? 140 + 2 * rng.int(81) : EVEN_WIDTH);
-    const mag = 5 + rng.int(21); // 0.05 .. 0.25
+    // Starts easy and gets harder as the tower grows: blocks shrink, gusts strengthen.
+    const d = rampOf(i);
+    // Widths are an even number of hundredths so halves stay integers.
+    // Even: every player at the same height gets the same width, 3.00 shrinking to 1.80.
+    // Mixed: random widths around that, between 1.40 and 3.20.
+    const even = 300 - 120 * d;
+    const w = mixed ? even - 40 + rng.int(81) : even;
+    widths.push(2 * Math.round(Math.max(140, Math.min(320, w)) / 2));
+    const mag = Math.round((5 + rng.int(21)) * (0.25 + 0.75 * d)); // up to 0.05 .. 0.25
     const sign = rng.next() < 0.5 ? -1 : 1;
-    winds.push(windOn ? sign * mag : 0);
+    winds.push(windOn ? sign * Math.max(1, mag) : 0);
     phases.push(Math.round(rng.next() * 1000) / 1000);
   }
   const speed = (["slow", "normal", "fast"] as const).find((s) => s === ctx.settings.speed) ?? "normal";
@@ -84,8 +94,14 @@ export function initState(ctx: InitContext): State {
   };
 }
 
-export function currentSeat(s: State): 0 | 1 {
-  return ((s.first + s.turn) % 2) as 0 | 1;
+export function currentSeat(s: State): number {
+  return (s.first + s.turn) % s.players.length;
+}
+
+/** The seat that played just before `seat` in turn order. */
+export function seatBefore(s: State, seat: number): number {
+  const n = s.players.length;
+  return (seat - 1 + n) % n;
 }
 
 export function levels(s: State): Block[] {
@@ -158,7 +174,8 @@ export function applyMove(s: State, move: Move, by: string): State | null {
 
 export function outcomeOf(s: State): Outcome | null {
   if (s.toppled && s.settled) {
-    const winner = s.players[1 - s.toppled.by];
+    // With two players the other one wins; with more, whoever placed the last safe block.
+    const winner = s.players[seatBefore(s, s.toppled.by)];
     const n = s.blocks.length - 1;
     const reason = s.toppled.miss
       ? `The block missed the tower at height ${n}.`
@@ -174,17 +191,22 @@ export function turnOfState(s: State): string | null {
   return s.players[currentSeat(s)];
 }
 
-/** Seconds for one full left-right-left swing. Same for both players; speeds up as the tower grows. */
+/** Seconds for one full left-right-left swing. Same for everyone; starts lazy and speeds up as the tower grows. */
 export function cranePeriod(speed: Speed, turn: number): number {
   const base = speed === "slow" ? 3.6 : speed === "fast" ? 1.9 : 2.7;
-  return base * Math.max(0.5, 1 - 0.025 * turn);
+  return base * (1.3 - 0.75 * rampOf(turn)) * Math.max(0.85, 1 - 0.005 * Math.max(0, turn - RAMP_TURNS));
+}
+
+/** How far the crane swings either side of the middle: small at first, full range later. */
+export function craneRange(turn: number): number {
+  return CRANE_RANGE * (0.4 + 0.6 * rampOf(turn));
 }
 
 /** Crane x (units) `elapsed` seconds into a turn. Visual: the client samples it when the player taps. */
 export function craneX(s: State, elapsed: number): number {
   const period = cranePeriod(s.speed, s.turn);
   const phase = s.phases[Math.min(s.turn, MAX_BLOCKS - 1)] ?? 0;
-  return CRANE_RANGE * Math.sin(2 * Math.PI * (elapsed / period + phase));
+  return craneRange(s.turn) * Math.sin(2 * Math.PI * (elapsed / period + phase));
 }
 
 export const roundX = (x: number) => Math.round(Math.max(-MAX_X, Math.min(MAX_X, x)) * 100) / 100;
