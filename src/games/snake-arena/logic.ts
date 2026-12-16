@@ -1,0 +1,333 @@
+import { makeRng } from "../rng";
+import type { InitContext, Outcome, Seats, Settings } from "../types";
+
+// ---------------------------------------------------------------------------
+// The round record (stored moves). The live game runs in the simulation below;
+// the only stored move is the referee's single "end" move with the result.
+// ---------------------------------------------------------------------------
+
+export type EndWhy = "last" | "crash" | "time";
+export type EndMove = {
+  type: "end";
+  winner: string | null;
+  /** playerIds, best first. */
+  ranking: string[];
+  /** Final length per seat (seat order). */
+  lengths: number[];
+  why: EndWhy;
+};
+export type Move = EndMove;
+
+export type State = {
+  players: string[];
+  end: (EndMove & { reason: string }) | null;
+};
+
+export function init(ctx: InitContext<Seats>): State {
+  return { players: [...ctx.players], end: null };
+}
+
+export function apply(state: State, move: Move, by: string): State | null {
+  if (state.end || !state.players.includes(by) || !move || typeof move !== "object" || move.type !== "end") return null;
+  const { winner, ranking, lengths, why } = move;
+  const n = state.players.length;
+  if (winner !== null && !state.players.includes(winner)) return null;
+  if (!Array.isArray(ranking) || ranking.length !== n || new Set(ranking).size !== n || !ranking.every((p) => state.players.includes(p))) return null;
+  if (!Array.isArray(lengths) || lengths.length !== n || !lengths.every((l) => Number.isInteger(l) && l >= 0 && l < 100000)) return null;
+  if (why !== "last" && why !== "crash" && why !== "time") return null;
+  const best = winner === null ? 0 : lengths[state.players.indexOf(winner)];
+  const reason =
+    why === "last" ? `Last snake slithering, ${best} long`
+    : why === "crash" ? (winner ? `Longest of the last ones standing (${best})` : "The last snakes crashed out together")
+    : winner ? `Time's up! Longest snake: ${best}` : "Time's up with a tie for longest";
+  return {
+    players: state.players,
+    end: { type: "end", winner, ranking: [...ranking], lengths: [...lengths], why, reason },
+  };
+}
+
+export function outcome(state: State): Outcome | null {
+  return state.end ? { winner: state.end.winner, reason: state.end.reason } : null;
+}
+
+// ---------------------------------------------------------------------------
+// Deterministic simulation. Pure: step(sim, cfg, turns) → new sim.
+// ---------------------------------------------------------------------------
+
+/** 0 up, 1 right, 2 down, 3 left. */
+export type Dir = 0 | 1 | 2 | 3;
+export const DX = [0, 1, 0, -1] as const;
+export const DY = [-1, 0, 1, 0] as const;
+
+export type Snake = {
+  /** Cell indices (y * cols + x), head first. */
+  body: number[];
+  /** Direction of the last move (or the way it faces before the start). */
+  dir: Dir;
+  alive: boolean;
+  /** Segments still to grow. */
+  grow: number;
+  /** Tick it died on, -1 while alive. */
+  died: number;
+  /** Highest input sequence number applied for this player. */
+  ack: number;
+};
+
+export type Sim = { tick: number; snakes: Snake[]; food: number[]; rng: number };
+export type Turn = { seq: number; dir: Dir };
+
+export type Cfg = {
+  cols: number;
+  rows: number;
+  wrap: boolean;
+  tps: number;
+  foodTarget: number;
+  /** Snakes start moving on the step after this tick (3-2-1 countdown). */
+  startTick: number;
+  /** Round ends when tick reaches this (0 = no limit). */
+  endTick: number;
+  n: number;
+};
+
+export const SPEEDS: Record<string, number> = { slow: 6, normal: 8, fast: 11 };
+export const ARENAS: Record<string, [number, number]> = { small: [24, 18], medium: [32, 22], large: [40, 28] };
+export const SNAPSHOT_EVERY = 3;
+const START_LEN = 3;
+
+export function configOf(settings: Settings, n: number): Cfg {
+  const tps = SPEEDS[String(settings.speed)] ?? SPEEDS.normal;
+  const [cols, rows] = ARENAS[String(settings.arena)] ?? ARENAS.medium;
+  const lots = settings.food === "lots";
+  const limit = Number(settings.timeLimit);
+  const secs = Number.isFinite(limit) && limit > 0 ? limit : 0;
+  const startTick = 3 * tps;
+  return {
+    cols, rows,
+    wrap: settings.walls === "wrap",
+    tps,
+    foodTarget: lots ? 3 + n * 2 : 1 + Math.ceil(n / 2),
+    startTick,
+    endTick: secs ? startTick + secs * tps : 0,
+    n,
+  };
+}
+
+/** mulberry32 with the state carried in the sim, so every device spawns the same food. */
+export function rnd(s: number): [number, number] {
+  const a = (s + 0x6d2b79f5) >>> 0;
+  let t = a;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return [((t ^ (t >>> 14)) >>> 0) / 4294967296, a];
+}
+
+export function neighbor(cfg: Cfg, cell: number, d: Dir): number {
+  let x = (cell % cfg.cols) + DX[d];
+  let y = Math.floor(cell / cfg.cols) + DY[d];
+  if (cfg.wrap) {
+    x = (x + cfg.cols) % cfg.cols;
+    y = (y + cfg.rows) % cfg.rows;
+  } else if (x < 0 || y < 0 || x >= cfg.cols || y >= cfg.rows) return -1;
+  return y * cfg.cols + x;
+}
+
+/** Spawn spots spread around the edges, facing inward. */
+export function spawns(cfg: Cfg, seed: number): Snake[] {
+  const { cols, rows, n } = cfg;
+  // Edges in fill order: left, right, top, bottom, then around again.
+  const order = ["left", "right", "top", "bottom"] as const;
+  const per: Record<(typeof order)[number], number> = { left: 0, right: 0, top: 0, bottom: 0 };
+  const edgeOf = Array.from({ length: n }, (_, i) => order[i % 4]);
+  const slots: { edge: (typeof order)[number]; j: number }[] = edgeOf.map((edge) => ({ edge, j: per[edge]++ }));
+  const out: Snake[] = slots.map(({ edge, j }) => {
+    const m = per[edge];
+    const along = (len: number) => Math.max(4, Math.min(len - 5, Math.round((len * (j + 1)) / (m + 1)) - 2));
+    let head: [number, number], dir: Dir;
+    if (edge === "left") { head = [START_LEN, along(rows)]; dir = 1; }
+    else if (edge === "right") { head = [cols - 1 - START_LEN, rows - 1 - along(rows)]; dir = 3; }
+    else if (edge === "top") { head = [along(cols), START_LEN]; dir = 2; }
+    else { head = [cols - 1 - along(cols), rows - 1 - START_LEN]; dir = 0; }
+    const body: number[] = [];
+    for (let k = 0; k < START_LEN; k++) {
+      body.push((head[1] - DY[dir] * k) * cols + (head[0] - DX[dir] * k));
+    }
+    return { body, dir, alive: true, grow: 0, died: -1, ack: 0 };
+  });
+  // Shuffle which seat gets which spot.
+  return makeRng(seed ^ 0x5a5a).shuffle(out);
+}
+
+export function initSim(cfg: Cfg, seed: number): Sim {
+  const sim: Sim = { tick: 0, snakes: spawns(cfg, seed), food: [], rng: (seed * 2654435761) >>> 0 };
+  return refill(sim, cfg);
+}
+
+function refill(sim: Sim, cfg: Cfg): Sim {
+  if (sim.food.length >= cfg.foodTarget) return sim;
+  const total = cfg.cols * cfg.rows;
+  const taken = new Uint8Array(total);
+  for (const s of sim.snakes) if (s.alive) for (const c of s.body) taken[c] = 1;
+  for (const f of sim.food) taken[f] = 1;
+  // Keep the cell straight in front of each head free, so food never pops into a mouth.
+  for (const s of sim.snakes) if (s.alive) { const c = neighbor(cfg, s.body[0], s.dir); if (c >= 0) taken[c] = 1; }
+  const food = [...sim.food];
+  let rng = sim.rng;
+  while (food.length < cfg.foodTarget) {
+    let pick = -1;
+    for (let tries = 0; tries < 40 && pick < 0; tries++) {
+      const [r, s] = rnd(rng);
+      rng = s;
+      const c = Math.floor(r * total);
+      if (!taken[c]) pick = c;
+    }
+    if (pick < 0) {
+      const free: number[] = [];
+      for (let c = 0; c < total; c++) if (!taken[c]) free.push(c);
+      if (!free.length) break;
+      const [r, s] = rnd(rng);
+      rng = s;
+      pick = free[Math.floor(r * free.length)];
+    }
+    taken[pick] = 1;
+    food.push(pick);
+  }
+  return { ...sim, food, rng };
+}
+
+/** Advance one tick. `turns[i]` is the next unapplied input of seat i, if any. */
+export function step(sim: Sim, cfg: Cfg, turns: readonly (Turn | null | undefined)[]): Sim {
+  const tick = sim.tick + 1;
+  const snakes = sim.snakes.map((s) => ({ ...s }));
+  snakes.forEach((s, i) => {
+    const t = turns[i];
+    if (!t || t.seq <= s.ack) return;
+    s.ack = t.seq;
+    // Turning back into your own neck is ignored.
+    if (s.alive && neighbor(cfg, s.body[0], t.dir) !== s.body[1]) s.dir = t.dir;
+  });
+  let food = sim.food;
+  if (tick > cfg.startTick) {
+    food = [...food];
+    const heads = snakes.map((s) => (s.alive ? neighbor(cfg, s.body[0], s.dir) : -1));
+    const moved: (number[] | null)[] = snakes.map((s, i) => {
+      if (!s.alive || heads[i] < 0) return null;
+      const fi = food.indexOf(heads[i]);
+      if (fi >= 0) { food.splice(fi, 1); s.grow++; }
+      const body = [heads[i], ...s.body];
+      if (s.grow > 0) s.grow--;
+      else body.pop();
+      return body;
+    });
+    const occ = new Map<number, number>();
+    for (const b of moved) if (b) for (const c of b) occ.set(c, (occ.get(c) ?? 0) + 1);
+    snakes.forEach((s, i) => {
+      if (!s.alive) return;
+      const b = moved[i];
+      if (!b || (occ.get(b[0]) ?? 0) > 1) {
+        // Leave the body where it was, so it fades out just before the crash.
+        s.alive = false;
+        s.died = tick;
+      } else s.body = b;
+    });
+  }
+  return refill({ tick, snakes, food, rng: sim.rng }, cfg);
+}
+
+export function aliveCount(sim: Sim) {
+  return sim.snakes.filter((s) => s.alive).length;
+}
+
+export function finished(sim: Sim, cfg: Cfg) {
+  if (sim.tick <= cfg.startTick) return false;
+  return aliveCount(sim) <= (cfg.n >= 2 ? 1 : 0) || (cfg.endTick > 0 && sim.tick >= cfg.endTick);
+}
+
+/** The referee's end move for a finished sim. */
+export function result(sim: Sim, players: string[]): EndMove {
+  const lengths = sim.snakes.map((s) => s.body.length);
+  const idx = players.map((_, i) => i);
+  const key = (i: number) => {
+    const s = sim.snakes[i];
+    return [s.alive ? 1 : 0, s.alive ? 0 : s.died, s.body.length];
+  };
+  idx.sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    for (let k = 0; k < 3; k++) if (ka[k] !== kb[k]) return kb[k] - ka[k];
+    return a - b;
+  });
+  const alive = idx.filter((i) => sim.snakes[i].alive);
+  let pool: number[];
+  let why: EndWhy;
+  if (alive.length === 1 && players.length >= 2) { pool = alive; why = "last"; }
+  else if (alive.length === 0) {
+    const last = Math.max(...sim.snakes.map((s) => s.died));
+    pool = idx.filter((i) => sim.snakes[i].died === last);
+    why = "crash";
+  } else { pool = alive; why = "time"; }
+  const best = Math.max(...pool.map((i) => lengths[i]));
+  const top = pool.filter((i) => lengths[i] === best);
+  return { type: "end", winner: top.length === 1 ? players[top[0]] : null, ranking: idx.map((i) => players[i]), lengths, why };
+}
+
+// ---------------------------------------------------------------------------
+// Compact snapshot encoding for the network.
+// ---------------------------------------------------------------------------
+
+/** [body, dir, alive, grow, died, ack]; body = head index then one letter per segment. */
+export type SnakeWire = [string, number, number, number, number, number];
+export type Snap = { k: "s"; t: number; s: SnakeWire[]; f: number[]; r: number };
+
+const LETTERS = "urdl";
+
+function encodeBody(cfg: Cfg, body: number[]) {
+  let out = String(body[0]);
+  for (let i = 1; i < body.length; i++) {
+    let d = 0;
+    for (; d < 4; d++) if (neighbor({ ...cfg, wrap: true }, body[i - 1], d as Dir) === body[i]) break;
+    out += LETTERS[d & 3];
+  }
+  return out;
+}
+
+function decodeBody(cfg: Cfg, str: string): number[] | null {
+  const m = /^(\d+)([urdl]*)$/.exec(str);
+  if (!m) return null;
+  const total = cfg.cols * cfg.rows;
+  let c = Number(m[1]);
+  if (c >= total) return null;
+  const body = [c];
+  const wrapCfg = { ...cfg, wrap: true };
+  for (const ch of m[2]) {
+    c = neighbor(wrapCfg, c, LETTERS.indexOf(ch) as Dir);
+    body.push(c);
+  }
+  return body;
+}
+
+export function encodeSim(cfg: Cfg, sim: Sim): Snap {
+  return {
+    k: "s",
+    t: sim.tick,
+    s: sim.snakes.map((s) => [encodeBody(cfg, s.body), s.dir, s.alive ? 1 : 0, s.grow, s.died, s.ack]),
+    f: [...sim.food],
+    r: sim.rng,
+  };
+}
+
+const isInt = (v: unknown, lo = 0): v is number => Number.isInteger(v) && (v as number) >= lo;
+
+export function decodeSim(cfg: Cfg, data: unknown): Sim | null {
+  const d = data as Snap;
+  if (!d || d.k !== "s" || !isInt(d.t) || !Array.isArray(d.s) || d.s.length !== cfg.n || !Array.isArray(d.f) || !isInt(d.r)) return null;
+  const total = cfg.cols * cfg.rows;
+  if (!d.f.every((c) => isInt(c) && c < total)) return null;
+  const snakes: Snake[] = [];
+  for (const w of d.s) {
+    if (!Array.isArray(w) || w.length !== 6 || typeof w[0] !== "string") return null;
+    const body = decodeBody(cfg, w[0]);
+    const [, dir, alive, grow, died, ack] = w;
+    if (!body || !isInt(dir) || dir > 3 || (alive !== 0 && alive !== 1) || !isInt(grow) || !isInt(died, -1) || !isInt(ack)) return null;
+    snakes.push({ body, dir: dir as Dir, alive: alive === 1, grow, died, ack });
+  }
+  return { tick: d.t, snakes, food: [...d.f], rng: d.r };
+}
