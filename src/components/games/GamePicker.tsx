@@ -1,0 +1,195 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Sprite } from "@/components/Sprite";
+import { defaultSettings, GAMES, getGame, type AnyGame } from "@/games/registry";
+import { BEST_OF_OPTIONS } from "@/games/session";
+import type { Seat, Settings } from "@/games/types";
+import type { PlayerPresence } from "@/lib/backend";
+import { getColor } from "@/lib/colors";
+import { Segmented } from "./Segmented";
+
+const settingsKey = (id: string) => `gn-settings:${id}`;
+
+function savedSettings(game: AnyGame): { settings: Settings; bestOf: number } {
+  const base = { settings: defaultSettings(game), bestOf: 1 };
+  try {
+    const saved = JSON.parse(localStorage.getItem(settingsKey(game.id)) ?? "null");
+    if (!saved) return base;
+    // Only keep values that are still valid options.
+    for (const def of game.settings) {
+      const v = saved.settings?.[def.key];
+      if (def.options.some((o) => o.value === v)) base.settings[def.key] = v;
+    }
+    if (BEST_OF_OPTIONS.includes(saved.bestOf)) base.bestOf = saved.bestOf;
+  } catch { /* ignore */ }
+  return base;
+}
+
+const toSeat = (p: PlayerPresence): Seat => ({ playerId: p.playerId, nickname: p.nickname, color: p.color, sprite: p.sprite });
+
+/** Host-only: browse the catalog, then set up a game and pick who plays. */
+export function GamePicker({ players, myId, initialGame, onBrowse, onStart, onClose }: {
+  players: PlayerPresence[];
+  myId: string;
+  initialGame?: string | null;
+  onBrowse: (gameId: string | null) => void;
+  onStart: (gameId: string, settings: Settings, bestOf: number, seats: [Seat, Seat]) => void;
+  onClose: () => void;
+}) {
+  const [gameId, setGameId] = useState<string | null>(initialGame ?? null);
+  const game = gameId ? getGame(gameId) ?? null : null;
+
+  useEffect(() => {
+    onBrowse(gameId ?? "catalog");
+  }, [gameId, onBrowse]);
+  useEffect(() => () => onBrowse(null), [onBrowse]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (gameId) setGameId(null);
+      else onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [gameId, onClose]);
+
+  return (
+    <div className="fixed inset-0 z-30 overflow-y-auto bg-cream" role="dialog" aria-modal="true" aria-label="Choose a game"
+      style={{ backgroundImage: "radial-gradient(#f1e2cf 1.2px, transparent 1.2px)", backgroundSize: "22px 22px" }}>
+      <div className="mx-auto flex min-h-dvh max-w-4xl flex-col gap-5 px-4 pb-32 pt-5 sm:pt-8">
+        <div className="flex items-center gap-3">
+          <button className="btn btn-secondary btn-small" onClick={() => (gameId ? setGameId(null) : onClose())}>
+            ← {gameId ? "All games" : "Lobby"}
+          </button>
+          <h1 className="font-display text-3xl font-bold">{game ? game.name : "Pick a game"}</h1>
+        </div>
+        {game ? (
+          <GameSetup key={game.id} game={game} players={players} myId={myId} onStart={onStart} />
+        ) : (
+          <ul className="grid gap-4 sm:grid-cols-2">
+            {GAMES.map((g) => (
+              <li key={g.id}>
+                <button
+                  className="card pop-in flex w-full items-center gap-4 p-4 text-left transition-transform hover:-translate-y-0.5"
+                  style={{ background: `color-mix(in srgb, ${g.accent} 16%, var(--color-paper))` }}
+                  onClick={() => setGameId(g.id)}
+                >
+                  <span className="grid shrink-0 place-items-center rounded-2xl border-[3px] border-ink bg-paper p-1.5">
+                    <g.Thumbnail size={76} />
+                  </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span className="font-display text-2xl font-bold">{g.name}</span>
+                    <span className="text-ink-soft">{g.tagline}</span>
+                    <span className="mt-1 flex gap-1.5 text-xs font-extrabold">
+                      <span className="rounded-full border-2 border-ink bg-paper px-2">2 players</span>
+                      <span className="rounded-full border-2 border-ink bg-paper px-2">{g.minutes}</span>
+                    </span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function GameSetup({ game, players, myId, onStart }: {
+  game: AnyGame;
+  players: PlayerPresence[];
+  myId: string;
+  onStart: (gameId: string, settings: Settings, bestOf: number, seats: [Seat, Seat]) => void;
+}) {
+  const [{ settings, bestOf }, setConfig] = useState(() => savedSettings(game));
+  // Default pair: me plus the next player to join, else the first two.
+  const [picked, setPicked] = useState<string[]>(() => {
+    const ids = players.map((p) => p.playerId);
+    if (ids.includes(myId)) return [myId, ...ids.filter((i) => i !== myId)].slice(0, 2);
+    return ids.slice(0, 2);
+  });
+  const present = picked.filter((id) => players.some((p) => p.playerId === id));
+
+  function toggle(id: string) {
+    setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2)));
+  }
+  function update(next: { settings: Settings; bestOf: number }) {
+    setConfig(next);
+    try { localStorage.setItem(settingsKey(game.id), JSON.stringify(next)); } catch { /* ignore */ }
+  }
+  function start() {
+    const seats = present.map((id) => toSeat(players.find((p) => p.playerId === id)!)) as [Seat, Seat];
+    onStart(game.id, settings, bestOf, seats);
+  }
+
+  return (
+    <div className="grid gap-5 md:grid-cols-[1fr_1.2fr]">
+      <section className="card flex flex-col gap-3 p-5" style={{ background: `color-mix(in srgb, ${game.accent} 14%, var(--color-paper))` }}>
+        <div className="flex items-center gap-3">
+          <span className="rounded-2xl border-[3px] border-ink bg-paper p-1.5"><game.Thumbnail size={64} /></span>
+          <p className="font-display text-xl">{game.tagline}</p>
+        </div>
+        {game.howTo.length > 0 && (
+          <ul className="flex list-disc flex-col gap-1 pl-5 text-ink">
+            {game.howTo.map((line) => <li key={line}>{line}</li>)}
+          </ul>
+        )}
+      </section>
+
+      <section className="card flex flex-col gap-5 p-5">
+        <div>
+          <h2 className="mb-1.5 font-display text-lg font-semibold">Who&apos;s playing? <span className="text-ink-soft">pick 2</span></h2>
+          {players.length < 2 ? (
+            <p className="rounded-xl border-[3px] border-dashed border-line p-3 text-ink-soft">
+              You need one more player. Share the lobby code to invite a friend.
+            </p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {players.map((p) => {
+                const on = present.includes(p.playerId);
+                return (
+                  <button
+                    key={p.playerId}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggle(p.playerId)}
+                    className={`flex items-center gap-1.5 rounded-full border-[3px] py-0.5 pl-0.5 pr-3 font-display font-semibold ${on ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line text-ink-soft"}`}
+                    style={{ background: on ? `color-mix(in srgb, ${getColor(p.color).hex} 35%, var(--color-paper))` : "var(--color-paper)" }}
+                  >
+                    <Sprite sprite={p.sprite} color={p.color} size={30} />
+                    {p.nickname}
+                    {on && <span aria-hidden>✓</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {players.length > 2 && <p className="mt-1.5 text-sm text-ink-soft">Everyone else watches live.</p>}
+        </div>
+
+        {game.settings.map((def) => (
+          <Segmented
+            key={def.key}
+            label={def.label}
+            help={def.help}
+            options={def.options}
+            value={settings[def.key]}
+            onChange={(v) => update({ bestOf, settings: { ...settings, [def.key]: v } })}
+          />
+        ))}
+        <Segmented
+          label="Match length"
+          options={BEST_OF_OPTIONS.map((n) => ({ value: n, label: n === 1 ? "One game" : `Best of ${n}` }))}
+          value={bestOf}
+          onChange={(v) => update({ settings, bestOf: Number(v) })}
+        />
+
+        <button className="btn btn-primary w-full" disabled={present.length !== 2} onClick={start}>
+          Start {game.name}
+        </button>
+      </section>
+    </div>
+  );
+}

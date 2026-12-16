@@ -26,7 +26,9 @@ export type PlayerPresence = {
 
 export type LobbyEvent =
   | { type: "refresh" }
-  | { type: "kick"; target: string };
+  | { type: "kick"; target: string }
+  /** Game traffic (see src/games/session.ts). */
+  | { type: "game"; msg: unknown };
 
 /** Live connection to one lobby's room. */
 export interface RoomChannel {

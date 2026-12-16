@@ -1,0 +1,261 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PlayerPresence } from "@/lib/backend";
+import { getGame } from "./registry";
+import { randomSeed } from "./rng";
+import { isNewer, tally, winsNeeded, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
+import type { Outcome, Seat, Settings } from "./types";
+
+type LobbyLike = {
+  myId: string | null;
+  isHost: boolean;
+  connected: boolean;
+  phase: string;
+  lobby: { host_id: string | null } | null;
+  players: PlayerPresence[];
+  subscribeGame: (fn: (msg: unknown) => void) => () => void;
+  actions: { sendGame: (msg: unknown) => unknown };
+};
+
+const storeKey = (code: string) => `gn-game:${code}`;
+const SYNC_EVERY_MS = 8_000;
+
+// Replaying moves is cheap, but cache per session object so renders don't redo it.
+const stateCache = new WeakMap<GameSession, unknown>();
+export function stateOf(session: GameSession): unknown {
+  if (stateCache.has(session)) return stateCache.get(session);
+  const game = getGame(session.gameId);
+  if (!game) return null;
+  let state = game.init({
+    settings: session.settings,
+    seed: session.seed,
+    players: [session.seats[0].playerId, session.seats[1].playerId],
+    first: session.first,
+    round: session.round,
+  });
+  for (const env of session.moves) state = game.apply(state, env.move, env.by) ?? state;
+  stateCache.set(session, state);
+  return state;
+}
+
+function loadSession(code: string): GameSession | null {
+  try { return JSON.parse(sessionStorage.getItem(storeKey(code)) ?? "null"); } catch { return null; }
+}
+
+export function useGameSession(code: string, lobby: LobbyLike) {
+  const { myId, isHost, connected, phase, subscribeGame } = lobby;
+  const [session, setSession] = useState<GameSession | null>(null);
+  const [browsing, setBrowsingState] = useState<string | null>(null);
+  const sessionRef = useRef<GameSession | null>(null);
+  const sendRef = useRef(lobby.actions.sendGame);
+  const myIdRef = useRef(myId);
+  const hostIdRef = useRef(lobby.lobby?.host_id ?? null);
+  const signalListeners = useRef(new Set<(from: string, data: unknown) => void>());
+
+  useEffect(() => {
+    sendRef.current = lobby.actions.sendGame;
+    myIdRef.current = myId;
+    hostIdRef.current = lobby.lobby?.host_id ?? null;
+  });
+
+  const send = useCallback((msg: GameMsg) => { void sendRef.current(msg); }, []);
+
+  const commit = useCallback((next: GameSession) => {
+    sessionRef.current = next;
+    setSession(next);
+    try { sessionStorage.setItem(storeKey(code), JSON.stringify(next)); } catch { /* storage full */ }
+  }, [code]);
+
+  // Pick up where this tab left off after a refresh.
+  useEffect(() => {
+    const saved = loadSession(code);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- restoring from sessionStorage after mount
+    if (saved) commit(saved);
+  }, [code, commit]);
+
+  const tryApply = useCallback((cur: GameSession, env: MoveEnvelope): GameSession | null => {
+    if (cur.status !== "playing" || cur.moves.some((m) => m.id === env.id)) return null;
+    const game = getGame(cur.gameId);
+    if (!game) return null;
+    const state = stateOf(cur);
+    if (game.outcome(state)) return null;
+    const next = game.apply(state, env.move, env.by);
+    if (next === null) return null;
+    const out = { ...cur, moves: [...cur.moves, env] };
+    stateCache.set(out, next);
+    return out;
+  }, []);
+
+  // Incoming game traffic.
+  useEffect(() => {
+    const me = () => myIdRef.current ?? "";
+    let jitter: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeGame((raw) => {
+      const msg = raw as GameMsg;
+      const cur = sessionRef.current;
+      switch (msg.kind) {
+        case "session":
+        case "sync":
+          if (isNewer(msg.session, cur)) commit(msg.session);
+          break;
+        case "move": {
+          if (!cur || cur.id !== msg.sessionId || cur.round !== msg.round) {
+            send({ kind: "sync-req", from: me() });
+            break;
+          }
+          const next = tryApply(cur, msg.env);
+          if (next) commit(next);
+          else if (msg.count > cur.moves.length + 1) send({ kind: "sync-req", from: me() });
+          break;
+        }
+        case "sync-req":
+          if (cur && msg.from !== me() && !jitter) {
+            // Everyone who knows the match answers; a little jitter spreads them out.
+            jitter = setTimeout(() => {
+              jitter = null;
+              if (sessionRef.current) send({ kind: "sync", from: me(), session: sessionRef.current });
+            }, 50 + Math.random() * 400);
+          }
+          break;
+        case "signal":
+          if (cur && cur.id === msg.sessionId && cur.round === msg.round)
+            for (const fn of signalListeners.current) fn(msg.from, msg.data);
+          break;
+        case "browsing":
+          if (msg.from === hostIdRef.current) setBrowsingState(msg.gameId);
+          break;
+      }
+    });
+    return () => {
+      unsub();
+      if (jitter) clearTimeout(jitter);
+    };
+  }, [subscribeGame, commit, send, tryApply]);
+
+  // Ask the room for the current match whenever we (re)connect.
+  useEffect(() => {
+    if (phase === "lobby" && connected && myId) send({ kind: "sync-req", from: myId });
+  }, [phase, connected, myId, send]);
+
+  const active = session && session.status === "playing" ? session : null;
+  const amPlaying = !!active && !!myId && active.seats.some((s) => s.playerId === myId);
+
+  // Players re-announce the match now and then, in case a message got lost.
+  useEffect(() => {
+    if (!amPlaying || !myId) return;
+    const t = setInterval(() => {
+      if (sessionRef.current) send({ kind: "sync", from: myId, session: sessionRef.current });
+    }, SYNC_EVERY_MS);
+    return () => clearInterval(t);
+  }, [amPlaying, myId, send]);
+
+  // Host announces which game they're looking at, so others see "setting up…".
+  useEffect(() => {
+    if (isHost && myId && phase === "lobby" && connected) send({ kind: "browsing", from: myId, gameId: browsing });
+  }, [isHost, myId, phase, connected, browsing, send]);
+
+  const game = active ? getGame(active.gameId) ?? null : null;
+  const state = active ? stateOf(active) : null;
+  const outcome: Outcome | null = game && state ? game.outcome(state) : null;
+
+  const score = useMemo(() => {
+    if (!active) return null;
+    const results = outcome ? [...active.results, outcome.winner] : active.results;
+    const wins = tally(results, active.seats);
+    const need = winsNeeded(active.bestOf);
+    const champ = wins[0] >= need ? active.seats[0] : wins[1] >= need ? active.seats[1] : null;
+    const roundsLeft = active.bestOf - results.length;
+    return { wins, matchOver: !!champ || roundsLeft <= 0, champion: champ };
+  }, [active, outcome]);
+
+  // ---- actions -------------------------------------------------------------
+
+  const hostSend = useCallback((next: GameSession) => {
+    commit(next);
+    send({ kind: "session", from: myIdRef.current ?? "", session: next });
+  }, [commit, send]);
+
+  const start = useCallback((gameId: string, settings: Settings, bestOf: number, seats: [Seat, Seat]) => {
+    hostSend({
+      id: crypto.randomUUID(),
+      stamp: Date.now(),
+      gameId,
+      settings,
+      bestOf,
+      seats,
+      round: 1,
+      seed: randomSeed(),
+      first: Math.random() < 0.5 ? 0 : 1,
+      results: [],
+      moves: [],
+      status: "playing",
+    });
+    setBrowsingState(null);
+  }, [hostSend]);
+
+  const nextRound = useCallback(() => {
+    const cur = sessionRef.current;
+    if (!cur || cur.status !== "playing") return;
+    const g = getGame(cur.gameId);
+    const out = g ? g.outcome(stateOf(cur)) : null;
+    if (!out) return;
+    hostSend({
+      ...cur,
+      stamp: Date.now(),
+      round: cur.round + 1,
+      seed: randomSeed(),
+      first: cur.first === 0 ? 1 : 0,
+      results: [...cur.results, out.winner],
+      moves: [],
+    });
+  }, [hostSend]);
+
+  const rematch = useCallback(() => {
+    const cur = sessionRef.current;
+    if (!cur) return;
+    start(cur.gameId, cur.settings, cur.bestOf, cur.seats);
+  }, [start]);
+
+  const end = useCallback(() => {
+    const cur = sessionRef.current;
+    if (!cur) return;
+    hostSend({ ...cur, stamp: Date.now(), status: "ended" });
+  }, [hostSend]);
+
+  const sendMove = useCallback((move: unknown) => {
+    const cur = sessionRef.current;
+    const id = myIdRef.current;
+    if (!cur || !id) return;
+    const env: MoveEnvelope = { id: crypto.randomUUID(), by: id, move };
+    const next = tryApply(cur, env);
+    if (!next) return;
+    commit(next);
+    send({ kind: "move", from: id, sessionId: cur.id, round: cur.round, env, count: next.moves.length });
+  }, [commit, send, tryApply]);
+
+  const sendSignal = useCallback((data: unknown) => {
+    const cur = sessionRef.current;
+    if (!cur) return;
+    send({ kind: "signal", from: myIdRef.current ?? "", sessionId: cur.id, round: cur.round, data });
+  }, [send]);
+
+  const onSignal = useCallback((fn: (from: string, data: unknown) => void) => {
+    const set = signalListeners.current;
+    set.add(fn);
+    return () => { set.delete(fn); };
+  }, []);
+
+  return {
+    session: active,
+    game,
+    state,
+    outcome,
+    score,
+    browsing,
+    setBrowsing: setBrowsingState,
+    actions: { start, nextRound, rematch, end, sendMove, sendSignal, onSignal },
+  };
+}
+
+export type GameSessionApi = ReturnType<typeof useGameSession>;

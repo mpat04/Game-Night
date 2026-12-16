@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { GamePicker } from "@/components/games/GamePicker";
+import { GameStage } from "@/components/games/GameStage";
 import { Sprite } from "@/components/Sprite";
+import { getGame } from "@/games/registry";
+import { useGameSession } from "@/games/useGameSession";
 import type { PlayerPresence } from "@/lib/backend";
 import { getColor } from "@/lib/colors";
 import { formatCode, MAX_PLAYERS } from "@/lib/constants";
@@ -18,11 +22,40 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const readyCount = players.filter((p) => p.ready).length;
   const [showGames, setShowGames] = useState(false);
   const toasts = usePresenceToasts(players, me?.playerId ?? null);
+  const game = useGameSession(code, lobby);
+  const myId = lobby.myId ?? "";
+  const inGame = !!game.session;
+  const browsingName = game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
 
-  // Coming from the (long) setup form on a phone: start at the top.
+  // Coming from the (long) setup form on a phone, or out of a game: start at the top.
   useEffect(() => {
     window.scrollTo({ top: 0 });
-  }, []);
+  }, [inGame]);
+
+  // Only the host can have the picker open.
+  const pickerOpen = showGames && isHost;
+  const picker = pickerOpen && (
+    <GamePicker
+      players={players}
+      myId={myId}
+      initialGame={game.session?.gameId}
+      onBrowse={game.setBrowsing}
+      onClose={() => setShowGames(false)}
+      onStart={(...args) => {
+        game.actions.start(...args);
+        setShowGames(false);
+      }}
+    />
+  );
+
+  if (inGame) {
+    return (
+      <>
+        <GameStage api={game} players={players} myId={myId} isHost={isHost} onChangeGame={() => setShowGames(true)} />
+        {picker}
+      </>
+    );
+  }
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-5 px-4 pb-36 pt-5 sm:pt-8">
@@ -75,7 +108,11 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
             </button>
           ) : (
             <p className="flex-1 text-center font-display text-ink-soft sm:text-left">
-              Waiting for <b className="text-ink">{host?.nickname ?? "the host"}</b> to pick a game…
+              {browsingName ? (
+                <><b className="text-ink">{host?.nickname ?? "The host"}</b> is setting up <b className="text-ink">{browsingName}</b>…</>
+              ) : (
+                <>Waiting for <b className="text-ink">{host?.nickname ?? "the host"}</b> to pick a game…</>
+              )}
             </p>
           )}
           <button className="btn btn-secondary btn-small ml-auto" onClick={actions.leave}>
@@ -84,7 +121,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
         </div>
       </div>
 
-      {showGames && <GamesComingSoon onClose={() => setShowGames(false)} />}
+      {picker}
 
       <div className="pointer-events-none fixed inset-x-0 bottom-28 z-20 flex flex-col items-center gap-2 sm:bottom-6">
         {toasts.map((t) => (
@@ -191,32 +228,6 @@ function PlayerCard({ player, isMe, isHost, canKick, onKick }: { player: PlayerP
         </span>
       </span>
     </li>
-  );
-}
-
-function GamesComingSoon({ onClose }: { onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  return (
-    <div className="fixed inset-0 z-30 grid place-items-center bg-ink/40 p-4" onClick={onClose} role="dialog" aria-modal="true" aria-labelledby="games-title">
-      <div className="card pop-in w-full max-w-md p-6 text-center" onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex justify-center gap-2">
-          <Sprite sprite="robot" color="sunflower" size={48} bounce />
-          <Sprite sprite="dino" color="mint" size={48} bounce />
-          <Sprite sprite="alien" color="orchid" size={48} bounce />
-        </div>
-        <h2 id="games-title" className="font-display text-3xl font-bold">Games coming soon</h2>
-        <p className="mt-2 text-ink-soft">
-          The game catalog is on its way: two-player duels and party games for the whole table. For now, the lobby is ready and waiting.
-        </p>
-        <button className="btn btn-primary mt-5 w-full" onClick={onClose} autoFocus>
-          Sounds good
-        </button>
-      </div>
-    </div>
   );
 }
 
