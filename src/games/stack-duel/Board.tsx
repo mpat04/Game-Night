@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { BoardProps } from "../types";
+import type { BoardProps, Seats } from "../types";
 import { useCountdown } from "../useCountdown";
 import { darken, getColor, lighten } from "@/lib/colors";
 import {
-  CRANE_RANGE, MAX_BLOCKS, craneX, cranePeriod, currentSeat, levels, roundX, wobble,
+  MAX_BLOCKS, craneRange, craneX, cranePeriod, rampOf, currentSeat, levels, roundX, wobble,
   type Block, type Move, type State,
 } from "./logic";
 
@@ -27,7 +27,20 @@ function viewTopFor(n: number, hu: number) {
   return Math.max(hu - 0.8, wanted);
 }
 
-export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<State, Move>) {
+export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: BoardProps<State, Move, Seats>) {
+  // Solo climb: personal best height per setup, on this device only.
+  const solo = seats.length === 1;
+  const bestKey = `gn-best:stack-duel:${state.speed}:${settings.blocks === "even" ? "even" : "mixed"}${state.windOn ? ":wind" : ""}`;
+  const [best] = useState<number | null>(() => {
+    if (!solo || mySeat === null) return null;
+    try { const v = Number(localStorage.getItem(bestKey)); return v > 0 ? v : null; } catch { return null; }
+  });
+  const finalHeight = state.toppled ? state.blocks.length - 1 : state.turn >= MAX_BLOCKS ? MAX_BLOCKS : null;
+  const newBest = solo && mySeat !== null && finalHeight !== null && finalHeight > 0 && (best === null || finalHeight > best);
+  useEffect(() => {
+    if (newBest && finalHeight !== null) try { localStorage.setItem(bestKey, String(finalHeight)); } catch { /* ignore */ }
+  }, [newBest, finalHeight, bestKey]);
+
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 460 });
   const [now, setNow] = useState(0);
@@ -69,7 +82,7 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
   const toppled = state.toppled;
   const active = currentSeat(state);
   const myTurn = mySeat !== null && mySeat === active && !toppled && state.turn < MAX_BLOCKS;
-  const hex = (seat: 0 | 1) => getColor(seats[seat].color).hex;
+  const hex = (seat: number) => getColor(seats[seat].color).hex;
 
   const drop = useCallback((auto: boolean) => {
     if (!fresh || state.toppled) return;
@@ -95,7 +108,7 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
     return () => window.removeEventListener("keydown", onKey);
   }, [myTurn, drop]);
 
-  // Turn timer: the dropper auto-drops at 0; the opponent backs it up 5s later.
+  // Turn timer: the dropper auto-drops at 0; everyone else backs it up 5s later (duplicates are rejected).
   const timed = state.timer > 0 && !toppled && state.turn < MAX_BLOCKS;
   const secs = useCountdown(timed ? `${roundKey}:${state.turn}` : null, timed ? state.timer : null);
   useEffect(() => {
@@ -181,7 +194,7 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
     return dropStartBottom - (dropStartBottom - n) * p * p;
   })();
 
-  const nextSeat = ((active + 1) % 2) as 0 | 1;
+  const nextSeat = (active + 1) % seats.length;
   const nextNextW = state.turn + 1 < MAX_BLOCKS ? state.widths[state.turn + 1] / 100 : null;
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -190,7 +203,9 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
     drop(false);
   };
 
-  const hint = toppled
+  const hint = toppled && solo
+    ? `${toppled.miss ? "Missed!" : "Toppled!"} Height ${finalHeight}${newBest ? " · New best!" : best !== null ? ` · Best ${best}` : ""}`
+    : toppled
     ? `${seats[toppled.by].nickname} ${toppled.miss ? "missed the tower!" : "toppled the tower!"}`
     : state.turn >= MAX_BLOCKS ? "Sky high!"
       : myTurn ? "Tap anywhere to drop (or press Space)"
@@ -205,6 +220,12 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
       {/* HUD */}
       <div className="flex flex-wrap items-center gap-1.5 border-b-[3px] border-ink bg-paper px-2 py-1.5 text-sm font-extrabold sm:gap-2 sm:px-3">
         <span className="rounded-full border-2 border-ink bg-butter px-2">Height {n - (toppled ? 1 : 0)}</span>
+        {solo && best !== null && <span className="rounded-full border-2 border-ink bg-mintbg px-2">Best {best}</span>}
+        {!toppled && (
+          <span className="rounded-full border-2 border-ink bg-paper px-2" title="Blocks shrink and the crane speeds up as the tower grows">
+            {rampLabel(rampOf(state.turn))}
+          </span>
+        )}
         {state.windOn && !toppled && (
           <span className="flex items-center gap-1 rounded-full border-2 border-ink bg-sky-soft px-2" title="Wind shifts the balance point this turn">
             Wind <WindArrow wind={curWind} /> {Math.abs(curWind) < 12 ? "light" : Math.abs(curWind) < 19 ? "breezy" : "gusty"}
@@ -341,7 +362,7 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
             </g>
           )}
           {/* crane range markers on the rail */}
-          {[-CRANE_RANGE, CRANE_RANGE].map((x) => (
+          {[-craneRange(state.turn), craneRange(state.turn)].map((x) => (
             <circle key={x} cx={x} cy={-railY} r={0.12} fill={INK} />
           ))}
         </svg>
@@ -368,6 +389,10 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
       </div>
     </div>
   );
+}
+
+function rampLabel(d: number) {
+  return d < 0.25 ? "Warm-up" : d < 0.6 ? "Getting tricky" : d < 1 ? "Hard" : "Max difficulty";
 }
 
 function BaseBlock() {

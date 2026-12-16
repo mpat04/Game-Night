@@ -113,6 +113,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
           seats={seats}
           winner={outcome.winner}
           reason={outcome.reason}
+          headline={outcome.headline}
           myId={myId}
           matchOver={score.matchOver}
           champion={score.champion}
@@ -169,8 +170,8 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
   );
 }
 
-function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
-  seats: Seat[]; winner: string | null; reason?: string; myId: string; matchOver: boolean; champion: Seat | null;
+function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
+  seats: Seat[]; winner: string | null; reason?: string; headline?: string; myId: string; matchOver: boolean; champion: Seat | null;
   wins: number[]; bestOf: number; isHost: boolean;
   onNext: () => void; onRematch: () => void; onChangeGame: () => void; onEnd: () => void;
 }) {
@@ -178,7 +179,7 @@ function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, be
   const roundWinner = seats.find((s) => s.playerId === winner) ?? null;
   const star = matchOver ? champion ?? roundWinner : roundWinner;
   const iAmIn = seats.some((s) => s.playerId === myId);
-  const title = matchOver && bestOf > 1
+  const title = headline && !(matchOver && bestOf > 1) ? headline : matchOver && bestOf > 1
     ? champion ? (champion.playerId === myId ? "You win the match!" : `${champion.nickname} wins the match!`) : "Match tied!"
     : star ? (star.playerId === myId ? "You win!" : `${star.nickname} wins!`) : "It's a draw!";
   const duel = seats.length === 2;
@@ -207,7 +208,7 @@ function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, be
           {isHost ? (
             <>
               {matchOver ? (
-                <button className="btn btn-primary" onClick={onRematch}>Rematch</button>
+                <button className="btn btn-primary" onClick={onRematch}>{seats.length === 1 ? "Play again" : "Rematch"}</button>
               ) : (
                 <button className="btn btn-primary" onClick={onNext}>Next round</button>
               )}
