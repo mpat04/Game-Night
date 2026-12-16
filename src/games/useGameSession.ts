@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlayerPresence } from "@/lib/backend";
 import { getGame } from "./registry";
 import { randomSeed } from "./rng";
-import { isNewer, tally, winsNeeded, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
+import { champion, isNewer, tally, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
 import type { Outcome, Seat, Settings } from "./types";
 
 type LobbyLike = {
@@ -30,7 +30,7 @@ export function stateOf(session: GameSession): unknown {
   let state = game.init({
     settings: session.settings,
     seed: session.seed,
-    players: [session.seats[0].playerId, session.seats[1].playerId],
+    players: session.seats.map((s) => s.playerId),
     first: session.first,
     round: session.round,
   });
@@ -163,9 +163,8 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     if (!active) return null;
     const results = outcome ? [...active.results, outcome.winner] : active.results;
     const wins = tally(results, active.seats);
-    const need = winsNeeded(active.bestOf);
-    const champ = wins[0] >= need ? active.seats[0] : wins[1] >= need ? active.seats[1] : null;
     const roundsLeft = active.bestOf - results.length;
+    const champ = champion(wins, active.seats, roundsLeft);
     return { wins, matchOver: !!champ || roundsLeft <= 0, champion: champ };
   }, [active, outcome]);
 
@@ -176,7 +175,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     send({ kind: "session", from: myIdRef.current ?? "", session: next });
   }, [commit, send]);
 
-  const start = useCallback((gameId: string, settings: Settings, bestOf: number, seats: [Seat, Seat]) => {
+  const start = useCallback((gameId: string, settings: Settings, bestOf: number, seats: Seat[]) => {
     hostSend({
       id: crypto.randomUUID(),
       stamp: Date.now(),
@@ -186,7 +185,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
       seats,
       round: 1,
       seed: randomSeed(),
-      first: Math.random() < 0.5 ? 0 : 1,
+      first: Math.floor(Math.random() * seats.length),
       results: [],
       moves: [],
       status: "playing",
@@ -205,7 +204,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
       stamp: Date.now(),
       round: cur.round + 1,
       seed: randomSeed(),
-      first: cur.first === 0 ? 1 : 0,
+      first: (cur.first + 1) % cur.seats.length,
       results: [...cur.results, out.winner],
       moves: [],
     });

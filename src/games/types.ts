@@ -15,26 +15,31 @@ export type Settings = Record<string, SettingValue>;
 /** A player as they were when the match started, so boards still render if they drop. */
 export type Seat = { playerId: string; nickname: string; color: string; sprite: string };
 
-export type InitContext = {
+/** Two-seat games (the default) see tuples; party games opt into any number of seats. */
+export type Seats = Seat[];
+type SeatIndex<T extends Seats> = T extends [Seat, Seat] ? 0 | 1 : number;
+type PlayerIds<T extends Seats> = T extends [Seat, Seat] ? [string, string] : string[];
+
+export type InitContext<T extends Seats = [Seat, Seat]> = {
   settings: Settings;
   /** Same on every client for this round. Use with `makeRng`. */
   seed: number;
-  /** playerIds of seat 0 and seat 1. */
-  players: [string, string];
-  /** Which seat moves first this round (alternates every round). */
-  first: 0 | 1;
+  /** playerIds in seat order. */
+  players: PlayerIds<T>;
+  /** Which seat moves first this round (rotates every round). */
+  first: SeatIndex<T>;
   round: number;
 };
 
 export type Outcome = { winner: string | null; reason?: string };
 
-export type BoardProps<S, M> = {
+export type BoardProps<S, M, T extends Seats = [Seat, Seat]> = {
   state: S;
   settings: Settings;
-  seats: [Seat, Seat];
+  seats: T;
   myId: string;
-  /** 0 or 1 if I'm playing, null if I'm watching. */
-  mySeat: 0 | 1 | null;
+  /** My seat index if I'm playing, null if I'm watching. */
+  mySeat: SeatIndex<T> | null;
   seed: number;
   round: number;
   /** Number of moves applied so far (handy as an effect key). */
@@ -47,11 +52,13 @@ export type BoardProps<S, M> = {
   /** Unique per match + round. Use as a sessionStorage key prefix for private data. */
   roundKey: string;
   outcome: Outcome | null;
-  /** Is the other player still in the lobby? */
+  /** Are all the other players still in the lobby? */
   opponentOnline: boolean;
+  /** playerIds of seated players who are still in the lobby. */
+  online: string[];
 };
 
-export interface GameDefinition<S, M> {
+export interface GameDefinition<S, M, T extends Seats = [Seat, Seat]> {
   id: string;
   name: string;
   tagline: string;
@@ -60,14 +67,16 @@ export interface GameDefinition<S, M> {
   /** Hex accent color for the catalog card. */
   accent: string;
   minutes: string;
+  /** How many can play at once. Defaults to exactly 2. */
+  players?: { min: number; max: number };
   settings: SettingDef[];
-  init(ctx: InitContext): S;
+  init(ctx: InitContext<T>): S;
   /** Pure. Return the next state, or null if the move is not allowed. Never mutate `state`. */
   apply(state: S, move: M, by: string): S | null;
   /** Non-null once the round is over. Pure. */
   outcome(state: S): Outcome | null;
   /** Whose turn it is (for the header), or null for simultaneous / none. */
   turnOf?(state: S): string | null;
-  Board: ComponentType<BoardProps<S, M>>;
+  Board: ComponentType<BoardProps<S, M, T>>;
   Thumbnail: ComponentType<{ size?: number }>;
 }

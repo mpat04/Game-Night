@@ -7,7 +7,7 @@ import type { Seat } from "@/games/types";
 import type { PlayerPresence } from "@/lib/backend";
 import { getColor } from "@/lib/colors";
 
-/** The match screen everyone in the lobby sees: two players play, the rest watch. */
+/** The match screen everyone in the lobby sees: the seated players play, the rest watch. */
 export function GameStage({ api, players, myId, isHost, onChangeGame }: {
   api: GameSessionApi;
   players: PlayerPresence[];
@@ -20,9 +20,13 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
   if (!session || !game || state === null || !score) return null;
 
   const seats = session.seats;
-  const mySeat = seats[0].playerId === myId ? 0 : seats[1].playerId === myId ? 1 : null;
+  const found = seats.findIndex((s) => s.playerId === myId);
+  const mySeat = found < 0 ? null : found;
   const online = (id: string) => players.some((p) => p.playerId === id);
-  const opponent = mySeat === null ? null : seats[1 - mySeat];
+  const onlineIds = seats.filter((s) => online(s.playerId)).map((s) => s.playerId);
+  const others = seats.filter((s) => s.playerId !== myId);
+  const dropped = mySeat === null ? [] : others.filter((s) => !online(s.playerId));
+  const duel = seats.length === 2;
   const turn = !outcome && game.turnOf ? game.turnOf(state) : null;
   const watchers = players.filter((p) => !seats.some((s) => s.playerId === p.playerId));
   const Board = game.Board;
@@ -49,16 +53,26 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
         )}
       </header>
 
-      <section className="grid grid-cols-2 gap-2 sm:gap-3">
-        {seats.map((s, i) => (
-          <SeatCard key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
-            isMe={s.playerId === myId} turn={turn === s.playerId} online={online(s.playerId)} align={i === 0 ? "left" : "right"} />
-        ))}
-      </section>
+      {duel ? (
+        <section className="grid grid-cols-2 gap-2 sm:gap-3">
+          {seats.map((s, i) => (
+            <SeatCard key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
+              isMe={s.playerId === myId} turn={turn === s.playerId} online={online(s.playerId)} align={i === 0 ? "left" : "right"} />
+          ))}
+        </section>
+      ) : (
+        <section className="flex flex-wrap justify-center gap-1.5" aria-label="Players">
+          {seats.map((s, i) => (
+            <SeatChip key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
+              isMe={s.playerId === myId} online={online(s.playerId)} />
+          ))}
+        </section>
+      )}
 
-      {opponent && !online(opponent.playerId) && !outcome && (
+      {dropped.length > 0 && !outcome && (
         <p className="rounded-xl border-[3px] border-ink bg-butter px-3 py-2 text-center font-display font-semibold">
-          {opponent.nickname} dropped out. Waiting for them to come back…
+          {names(dropped)} dropped out.{" "}
+          {duel ? "Waiting for them to come back…" : "The race goes on without them."}
         </p>
       )}
 
@@ -77,7 +91,8 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
           onSignal={actions.onSignal}
           roundKey={`${session.id}:${session.round}`}
           outcome={outcome}
-          opponentOnline={opponent ? online(opponent.playerId) : true}
+          opponentOnline={others.every((s) => online(s.playerId))}
+          online={onlineIds}
         />
       </section>
 
@@ -114,6 +129,25 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
   );
 }
 
+function names(seats: Seat[]) {
+  const n = seats.map((s) => s.nickname);
+  return n.length <= 1 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
+}
+
+function SeatChip({ seat, wins, showWins, isMe, online }: { seat: Seat; wins: number; showWins: boolean; isMe: boolean; online: boolean }) {
+  const hex = getColor(seat.color).hex;
+  return (
+    <span
+      className={`flex items-center gap-1 rounded-full border-[3px] py-0.5 pl-0.5 pr-2.5 font-display text-sm font-semibold ${isMe ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line"}`}
+      style={{ background: `color-mix(in srgb, ${hex} ${isMe ? 34 : 16}%, var(--color-paper))` }}
+    >
+      <Sprite sprite={seat.sprite} color={seat.color} size={26} className={online ? "" : "opacity-40 grayscale"} />
+      <span className="max-w-[7rem] truncate">{isMe ? "You" : seat.nickname}</span>
+      {showWins && <b className="ml-0.5 tabular-nums">{wins}</b>}
+    </span>
+  );
+}
+
 function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
   seat: Seat; wins: number; showWins: boolean; isMe: boolean; turn: boolean; online: boolean; align: "left" | "right";
 }) {
@@ -136,8 +170,8 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
 }
 
 function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
-  seats: [Seat, Seat]; winner: string | null; reason?: string; myId: string; matchOver: boolean; champion: Seat | null;
-  wins: [number, number]; bestOf: number; isHost: boolean;
+  seats: Seat[]; winner: string | null; reason?: string; myId: string; matchOver: boolean; champion: Seat | null;
+  wins: number[]; bestOf: number; isHost: boolean;
   onNext: () => void; onRematch: () => void; onChangeGame: () => void; onEnd: () => void;
 }) {
   const [hidden, setHidden] = useState(false);
@@ -147,7 +181,11 @@ function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, be
   const title = matchOver && bestOf > 1
     ? champion ? (champion.playerId === myId ? "You win the match!" : `${champion.nickname} wins the match!`) : "Match tied!"
     : star ? (star.playerId === myId ? "You win!" : `${star.nickname} wins!`) : "It's a draw!";
-  const sub = matchOver && bestOf > 1 ? `Final score ${wins[0]}–${wins[1]}` : reason;
+  const duel = seats.length === 2;
+  const scoreLine = duel
+    ? `${seats[0].nickname} ${wins[0]} – ${wins[1]} ${seats[1].nickname}`
+    : seats.map((s, i) => ({ s, w: wins[i] })).sort((a, b) => b.w - a.w).map(({ s, w }) => `${s.nickname} ${w}`).join(" · ");
+  const sub = matchOver && bestOf > 1 ? (duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`) : reason;
 
   if (hidden) {
     return (
@@ -159,12 +197,12 @@ function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, be
   return (
     <div className="fixed inset-0 z-30 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-labelledby="result-title">
       <div className="card pop-in w-full max-w-sm p-6 text-center">
-        <div className="mb-2 flex justify-center gap-2">
-          {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : seats.map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={64} bounce />)}
+        <div className="mb-2 flex flex-wrap justify-center gap-2">
+          {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : seats.map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
         </div>
         <h2 id="result-title" className="font-display text-3xl font-bold">{title}</h2>
         {sub && <p className="mt-1 text-ink-soft">{sub}</p>}
-        {!matchOver && bestOf > 1 && <p className="mt-1 font-display text-lg">{seats[0].nickname} {wins[0]} – {wins[1]} {seats[1].nickname}</p>}
+        {!matchOver && bestOf > 1 && <p className="mt-1 font-display text-lg">{scoreLine}</p>}
         <div className="mt-5 flex flex-col gap-2">
           {isHost ? (
             <>
