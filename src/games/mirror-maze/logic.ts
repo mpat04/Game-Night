@@ -1,5 +1,5 @@
 import { makeRng } from "../rng";
-import type { InitContext, Outcome, Settings } from "../types";
+import type { InitContext, Outcome, Seats, Settings } from "../types";
 
 // Passage bits: a set bit means "open towards that side".
 export const N = 1, E = 2, S = 4, W = 8;
@@ -21,12 +21,13 @@ export type State = {
   exit: number;
   /** Path distance (in steps) from each cell to the exit. */
   dist: number[];
-  players: [string, string];
-  /** One record per player once they finished (or were stopped). */
+  players: string[];
+  /** One record per player once they finished (or were stopped by the clock). */
   recs: Record<string, Rec>;
 };
 
-export type Move = { type: "finish"; ms: number } | { type: "stop"; dist: number };
+/** `for` lets a timed-out racer report for someone who dropped out, so the round can end. */
+export type Move = { type: "finish"; ms: number } | { type: "stop"; dist: number; for?: string };
 
 /** Size (cells per side), how often the generator branches from a random cell
  *  instead of the newest one, and how many dead ends get knocked open into loops. */
@@ -98,7 +99,7 @@ export function distances(cells: number[], size: number, from: number) {
   return dist;
 }
 
-export function init(ctx: InitContext): State {
+export function init(ctx: InitContext<Seats>): State {
   const lv = LEVELS[levelOf(ctx.settings)];
   const size = lv.size;
   const cells = generate(size, ctx.seed, lv.branchy, lv.braid);
@@ -107,7 +108,8 @@ export function init(ctx: InitContext): State {
 }
 
 export function apply(state: State, move: Move, by: string): State | null {
-  if (!state.players.includes(by) || state.recs[by] || !move || typeof move !== "object") return null;
+  if (!state.players.includes(by) || !move || typeof move !== "object") return null;
+  let who = by;
   let rec: Rec;
   if (move.type === "finish") {
     if (typeof move.ms !== "number" || !Number.isFinite(move.ms) || move.ms < 0) return null;
@@ -115,26 +117,48 @@ export function apply(state: State, move: Move, by: string): State | null {
   } else if (move.type === "stop") {
     if (!Number.isInteger(move.dist) || move.dist < 0) return null;
     rec = { kind: "stop", dist: move.dist };
+    if (move.for !== undefined && move.for !== by) {
+      // Only someone whose own clock already ran out may speak for an absent racer.
+      if (!state.players.includes(move.for) || state.recs[by]?.kind !== "stop") return null;
+      who = move.for;
+    }
   } else return null;
-  return { ...state, recs: { ...state.recs, [by]: rec } };
+  if (state.recs[who]) return null;
+  return { ...state, recs: { ...state.recs, [who]: rec } };
 }
 
 export const fmtTime = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 
+/** Finishers by time, then everyone else by steps left. */
+export function standings(state: State) {
+  const rows = state.players.map((id) => ({ id, rec: state.recs[id] as Rec | undefined }));
+  const key = (r: Rec | undefined) => (!r ? [2, 0] : r.kind === "finish" ? [0, r.ms] : [1, r.dist]);
+  return rows.sort((a, b) => { const x = key(a.rec), y = key(b.rec); return x[0] - y[0] || x[1] - y[1]; });
+}
+
+/** The first one to reach the flag wins on the spot; with a time limit, closest to the flag wins. */
 export function outcome(state: State): Outcome | null {
-  const [a, b] = state.players;
-  const ra = state.recs[a], rb = state.recs[b];
-  if (!ra || !rb) return null;
-  if (ra.kind === "finish" && rb.kind === "finish") {
-    if (ra.ms === rb.ms) return { winner: null, reason: `Both escaped in ${fmtTime(ra.ms)}` };
-    const [w, l] = ra.ms < rb.ms ? [ra, rb] : [rb, ra];
-    return { winner: ra.ms < rb.ms ? a : b, reason: `Escaped in ${fmtTime(w.ms)}, just ahead of ${fmtTime(l.ms)}` };
+  const recs = state.players.map((id) => state.recs[id]);
+  const finishes = recs.filter((r): r is Extract<Rec, { kind: "finish" }> => r?.kind === "finish");
+  const duel = state.players.length === 2;
+  if (finishes.length) {
+    const best = Math.min(...finishes.map((r) => r.ms));
+    const winners = state.players.filter((id) => { const r = state.recs[id]; return r?.kind === "finish" && r.ms === best; });
+    if (winners.length > 1) return { winner: null, reason: `Dead heat at ${fmtTime(best)}` };
+    const others = finishes.filter((r) => r.ms !== best).map((r) => r.ms);
+    const reason = others.length && duel
+      ? `Escaped in ${fmtTime(best)}, just ahead of ${fmtTime(Math.min(...others))}`
+      : `Escaped the maze in ${fmtTime(best)}`;
+    return { winner: winners[0], reason };
   }
-  if (ra.kind === "finish") return { winner: a, reason: `Escaped the maze in ${fmtTime(ra.ms)}` };
-  if (rb.kind === "finish") return { winner: b, reason: `Escaped the maze in ${fmtTime(rb.ms)}` };
-  if (ra.dist === rb.dist) return { winner: null, reason: `Time's up! Both ${steps(ra.dist)} from the exit` };
-  const near = Math.min(ra.dist, rb.dist), far = Math.max(ra.dist, rb.dist);
-  return { winner: ra.dist < rb.dist ? a : b, reason: `Time's up! Closer to the exit: ${near} vs ${far} steps` };
+  if (recs.some((r) => !r)) return null;
+  const dists = recs.map((r) => (r as Extract<Rec, { kind: "stop" }>).dist);
+  const near = Math.min(...dists);
+  const closest = state.players.filter((_, i) => dists[i] === near);
+  if (closest.length > 1) return { winner: null, reason: `Time's up! ${duel ? "Both" : `${closest.length} racers tied`} ${steps(near)} from the exit` };
+  if (duel) return { winner: closest[0], reason: `Time's up! Closer to the exit: ${near} vs ${Math.max(...dists)} steps` };
+  const next = Math.min(...dists.filter((d) => d !== near));
+  return { winner: closest[0], reason: `Time's up! Closest to the exit: ${near} steps (next best ${next})` };
 }
 
 const steps = (n: number) => `${n} step${n === 1 ? "" : "s"}`;

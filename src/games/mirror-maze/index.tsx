@@ -1,9 +1,9 @@
-import type { BoardProps, GameDefinition } from "../types";
+import type { BoardProps, GameDefinition, Seats } from "../types";
 import { Board as MazeBoard } from "./Board";
 import { apply, init, outcome, type Move, type State } from "./logic";
 
 // A fresh board per round, so the local clock and position start over.
-function Board(props: BoardProps<State, Move>) {
+function Board(props: BoardProps<State, Move, Seats>) {
   return <MazeBoard key={props.roundKey} {...props} />;
 }
 
@@ -25,18 +25,20 @@ function Thumbnail({ size = 76 }: { size?: number }) {
   );
 }
 
-export const mirrorMaze: GameDefinition<State, Move> = {
+export const mirrorMaze: GameDefinition<State, Move, Seats> = {
   id: "mirror-maze",
   name: "Mirror Maze",
-  tagline: "Same maze, same start. Race to the flag!",
+  tagline: "Same maze, same start. Race up to 8 friends to the flag!",
   howTo: [
-    "You both get the very same maze and start in the green corner.",
+    "2 to 8 racers get the very same maze and start in the green corner.",
     "First one to reach the flag wins.",
-    "Keys: arrows or WASD, hold to run. Phone: swipe to dash to the next fork, or use the pad.",
+    "Drag your creature along the paths with a finger or the mouse.",
+    "Or tap an arrow (or arrow key / WASD) to run to the next fork. Hold it to keep going.",
     "By default you can't see each other, so trust your own route.",
   ],
   accent: "#B197FC",
   minutes: "1–4 min",
+  players: { min: 2, max: 8 },
   settings: [
     {
       key: "difficulty",
@@ -51,8 +53,8 @@ export const mirrorMaze: GameDefinition<State, Move> = {
     },
     {
       key: "showOpponent",
-      label: "Show opponent",
-      help: "Off: you only see yourself. Spectators always see both.",
+      label: "Show other racers",
+      help: "Off: you only see yourself. Spectators always see everyone.",
       options: [{ value: false, label: "Off" }, { value: true, label: "On" }],
       default: false,
     },
@@ -66,7 +68,7 @@ export const mirrorMaze: GameDefinition<State, Move> = {
     {
       key: "timeLimit",
       label: "Time limit",
-      help: "When time runs out, whoever is fewer steps from the flag wins.",
+      help: "When time runs out, whoever is fewest steps from the flag wins.",
       options: [{ value: 0, label: "None" }, { value: 120, label: "2 min" }, { value: 240, label: "4 min" }],
       default: 0,
     },

@@ -3,12 +3,13 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import { getColor, lighten } from "@/lib/colors";
-import type { BoardProps } from "../types";
+import type { BoardProps, Seats } from "../types";
 import { DIRS, DX, DY, E, N, OPP, S, W, exits, fmtTime, type Dir, type Move, type State } from "./logic";
 
 const COUNTDOWN_MS = 3000;
-const HOLD_STEP_MS = 110; // ~9 cells/s while a key or d-pad button is held
-const RUN_STEP_MS = 75; // swipe runs glide a bit faster
+const RUN_STEP_MS = 75; // runs glide ~13 cells/s
+const FORK_PAUSE_MS = 160; // holding an arrow pauses briefly at each fork, then carries on
+const TRACE_REACH = 4; // a fast drag may skip this many cells ahead along open paths
 const SIGNAL_MS = 100;
 const FOG_R = 3.2;
 
@@ -26,7 +27,7 @@ function load(key: string): Saved | null {
   try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); } catch { return null; }
 }
 
-export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome }: BoardProps<State, Move>) {
+export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online }: BoardProps<State, Move, Seats>) {
   const { size, cells, exit, dist } = state;
   const playing = mySeat !== null;
   const showOpp = settings.showOpponent === true;
@@ -34,9 +35,10 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const limitMs = (Number(settings.timeLimit) || 0) * 1000;
   const storeKey = `mm:${roundKey}`;
   const me = playing ? seats[mySeat] : null;
-  const opp = playing ? seats[1 - mySeat] : null;
+  const others = useMemo(() => seats.filter((s) => s.playerId !== myId), [seats, myId]);
+  const duel = seats.length === 2;
   const myRec = state.recs[myId];
-  const oppRec = opp ? state.recs[opp.playerId] : undefined;
+  const firstOut = others.find((s) => state.recs[s.playerId]?.kind === "finish") ?? null;
 
   // ---- local per-device clock & position (survive a refresh) --------------
   const [saved] = useState<Saved>(() => {
@@ -55,7 +57,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
 
   const started = now >= goAt;
   const elapsed = Math.max(0, now - goAt);
-  const frozen = !playing || !!myRec || !!outcome || !started || (limitMs > 0 && elapsed >= limitMs);
+  const frozen = !playing || !!myRec || !!outcome || !!firstOut || !started || (limitMs > 0 && elapsed >= limitMs);
   const frozenRef = useRef(frozen);
   useEffect(() => { frozenRef.current = frozen; }, [frozen]);
 
@@ -72,7 +74,9 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     setPeers((p) => {
       const old = p[from];
       const moved = !old || old.x !== d.x || old.y !== d.y;
-      return { ...p, [from]: { x: d.x, y: d.y, ms: d.ms, movedAt: moved ? Date.now() : old.movedAt } };
+      const next = { ...p, [from]: { x: d.x, y: d.y, ms: d.ms, movedAt: moved ? Date.now() : old.movedAt } };
+      peersRef.current = next;
+      return next;
     });
   }), [onSignal]);
 
@@ -99,30 +103,65 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   // ---- finishing ------------------------------------------------------------
   const sentRef = useRef(false);
   const myIdx = pos.y * size + pos.x;
+  const timeUp = limitMs > 0 && elapsed >= limitMs;
   useEffect(() => {
-    if (!playing || myRec || outcome || sentRef.current) return;
+    if (!playing || myRec || outcome || firstOut || sentRef.current) return;
     if (myIdx === exit && started) {
       sentRef.current = true;
       sendMove({ type: "finish", ms: Date.now() - goAt });
-    } else if (oppRec?.kind === "finish" || (limitMs > 0 && elapsed >= limitMs)) {
+    } else if (timeUp) {
       sentRef.current = true;
       sendMove({ type: "stop", dist: dist[posRef.current.y * size + posRef.current.x] });
     }
-  }, [playing, myRec, outcome, myIdx, exit, started, goAt, oppRec, limitMs, elapsed, dist, size, sendMove]);
+  }, [playing, myRec, outcome, firstOut, myIdx, exit, started, goAt, timeUp, dist, size, sendMove]);
+
+  const onlineKey = online.join(",");
+  // Time's up but someone left the lobby: report their last known spot so the round can end.
+  const peersRef = useRef<Record<string, Peer>>({});
+  useEffect(() => {
+    if (!playing || !timeUp || myRec?.kind !== "stop" || outcome) return;
+    const t = setTimeout(() => {
+      for (const s of others) {
+        if (state.recs[s.playerId] || onlineKey.split(",").includes(s.playerId)) continue;
+        const p = peersRef.current[s.playerId];
+        sendMove({ type: "stop", for: s.playerId, dist: p ? dist[p.y * size + p.x] : dist[state.start] });
+      }
+    }, 2500);
+    return () => clearTimeout(t);
+  }, [playing, timeUp, myRec, outcome, others, state.recs, state.start, onlineKey, dist, size, sendMove]);
+
+  // ---- sizing: the maze must fit the screen --------------------------------
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState(320);
+  const [coarse, setCoarse] = useState(false);
+  const cell = Math.max(10, Math.floor((box - 8) / size));
+  const wall = Math.max(2, Math.round(cell * (size > 15 ? 0.16 : 0.13)));
+  const pad = 1;
+  const px = cell * size + pad * 2;
 
   // ---- movement engine -----------------------------------------------------
-  const held = useRef<Dir[]>([]); // keys/d-pad buttons held, newest last
-  const run = useRef<Dir | null>(null); // swipe run direction
+  // Arrows (on-screen or keyboard): a tap runs to the next fork; holding keeps
+  // running through forks after a short pause. Tracing: drag your creature
+  // along the paths and it follows your finger or mouse.
+  const held = useRef<Dir[]>([]); // arrows held, newest last
+  const run = useRef<Dir | null>(null);
   const lastDir = useRef<Dir | null>(null);
   const autoTurned = useRef(false);
   const lastStep = useRef(0);
 
-  /** One step. `want` is the direction the player asks for; in a corridor we bend with it. */
+  const moveTo = useCallback((np: Pos) => {
+    posRef.current = np;
+    const ni = np.y * size + np.x;
+    setSeen((v) => (v.has(ni) ? v : new Set(v).add(ni)));
+    setPos(np);
+    lastStep.current = performance.now();
+  }, [size]);
+
+  /** One step. `want` is the direction asked for; in a corridor we bend with it. */
   const step = useCallback((want: Dir, stopAtJunction: boolean): boolean => {
     if (frozenRef.current) return false;
     const p = posRef.current;
-    const i = p.y * size + p.x;
-    const c = cells[i];
+    const c = cells[p.y * size + p.x];
     const back = lastDir.current ? OPP[lastDir.current] : null;
     let d: Dir | null = null;
     const goingBack = autoTurned.current && want === back;
@@ -132,42 +171,38 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       if (back && ahead.length === 1 && exits(c) === 2) d = ahead[0];
     }
     if (d === null) return false;
-    const np = { x: p.x + DX[d], y: p.y + DY[d] };
     autoTurned.current = d !== want;
     lastDir.current = d;
-    posRef.current = np;
+    const np = { x: p.x + DX[d], y: p.y + DY[d] };
+    moveTo(np);
     const ni = np.y * size + np.x;
-    setSeen((v) => (v.has(ni) ? v : new Set(v).add(ni)));
-    setPos(np);
-    lastStep.current = performance.now();
     if (ni === exit) return false;
     if (stopAtJunction && exits(cells[ni]) > 2) return false;
     return true;
-  }, [cells, size, exit]);
+  }, [cells, size, exit, moveTo]);
 
-  const press = useCallback((d: Dir) => {
-    run.current = null;
-    held.current = [...held.current.filter((k) => k !== d), d];
-    autoTurned.current = false;
-    lastDir.current = null;
-    step(d, false);
-  }, [step]);
-  const release = useCallback((d: Dir) => { held.current = held.current.filter((k) => k !== d); }, []);
-  const swipe = useCallback((d: Dir) => {
-    held.current = [];
+  const startRun = useCallback((d: Dir) => {
     autoTurned.current = false;
     lastDir.current = null;
     run.current = step(d, true) ? d : null;
   }, [step]);
+  const press = useCallback((d: Dir) => {
+    held.current = [...held.current.filter((k) => k !== d), d];
+    startRun(d);
+  }, [startRun]);
+  const release = useCallback((d: Dir) => { held.current = held.current.filter((k) => k !== d); }, []);
+  const halt = useCallback(() => { held.current = []; run.current = null; }, []);
 
   useEffect(() => {
     let raf = 0;
     const loop = () => {
       const t = performance.now();
-      const h = held.current[held.current.length - 1];
-      if (h && t - lastStep.current >= HOLD_STEP_MS) step(h, false);
-      else if (!h && run.current && t - lastStep.current >= RUN_STEP_MS) {
+      const since = t - lastStep.current;
+      if (run.current && since >= RUN_STEP_MS) {
         if (!step(run.current, true)) run.current = null;
+      } else if (!run.current && since >= FORK_PAUSE_MS) {
+        const h = held.current[held.current.length - 1];
+        if (h && step(h, true)) run.current = h;
       }
       raf = requestAnimationFrame(loop);
     };
@@ -186,12 +221,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       if (!e.repeat) press(d);
     };
     const up = (e: KeyboardEvent) => { const d = KEYS[e.key]; if (d) release(d); };
-    const blur = () => { held.current = []; run.current = null; };
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
-    window.addEventListener("blur", blur);
-    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", blur); };
-  }, [playing, press, release]);
+    window.addEventListener("blur", halt);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", halt); };
+  }, [playing, press, release, halt]);
 
   // No page scrolling/bouncing on touch while racing.
   const racing = playing && !myRec && !outcome;
@@ -202,32 +236,86 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     return () => document.removeEventListener("touchmove", stop);
   }, [racing]);
 
-  // Swipes on the maze.
-  const swipeFrom = useRef<{ x: number; y: number; id: number } | null>(null);
+  /** Shortest open route of at most TRACE_REACH steps, or null (e.g. the finger is across a wall). */
+  const routeTo = useCallback((from: Pos, to: Pos): Dir[] | null => {
+    const start = from.y * size + from.x, goal = to.y * size + to.x;
+    if (start === goal) return [];
+    const prev = new Map<number, [number, Dir]>([[start, [-1, N]]]);
+    let frontier = [start];
+    for (let depth = 0; depth < TRACE_REACH && frontier.length; depth++) {
+      const next: number[] = [];
+      for (const i of frontier) for (const d of DIRS) {
+        if (!(cells[i] & d)) continue;
+        const n = i + DX[d] + DY[d] * size;
+        if (prev.has(n)) continue;
+        prev.set(n, [i, d]);
+        if (n === goal) {
+          const path: Dir[] = [];
+          for (let k = n; k !== start; k = prev.get(k)![0]) path.unshift(prev.get(k)![1]);
+          return path;
+        }
+        next.push(n);
+      }
+      frontier = next;
+    }
+    return null;
+  }, [cells, size]);
+
+  // Pointer on the maze: grab your creature to trace, or swipe anywhere else to run.
+  const svgRef = useRef<SVGSVGElement>(null);
+  const gesture = useRef<{ id: number; mode: "trace" | "swipe"; x: number; y: number } | null>(null);
+  const [tracing, setTracing] = useState(false);
+  const cellAt = (e: React.PointerEvent) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    const k = r.width / px; // CSS px per maze px
+    const fx = (e.clientX - r.left) / k - pad, fy = (e.clientY - r.top) / k - pad;
+    return { fx: fx / cell - 0.5, fy: fy / cell - 0.5, x: Math.floor(fx / cell), y: Math.floor(fy / cell), k };
+  };
   const onPointerDown = (e: React.PointerEvent) => {
-    if (!playing || e.pointerType === "mouse") return;
-    swipeFrom.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    if (!playing || !svgRef.current || (e.pointerType === "mouse" && e.button !== 0)) return;
+    const c = cellAt(e);
+    const p = posRef.current;
+    // Generous grab radius: at least ~30 CSS px, so small cells still work under a thumb.
+    const grab = Math.max(1.6, 30 / (cell * c.k));
+    const near = Math.hypot(c.fx - p.x, c.fy - p.y) <= grab;
+    gesture.current = { id: e.pointerId, mode: near ? "trace" : "swipe", x: e.clientX, y: e.clientY };
+    if (near) {
+      halt();
+      setTracing(true);
+      (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    }
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    const s = swipeFrom.current;
-    if (!s || s.id !== e.pointerId) return;
-    const dx = e.clientX - s.x, dy = e.clientY - s.y;
+    const g = gesture.current;
+    if (!g || g.id !== e.pointerId) return;
+    if (g.mode === "trace") {
+      if (frozenRef.current) return;
+      const c = cellAt(e);
+      if (c.x < 0 || c.y < 0 || c.x >= size || c.y >= size) return;
+      const route = routeTo(posRef.current, { x: c.x, y: c.y });
+      if (!route) return;
+      for (const d of route) {
+        const p = posRef.current;
+        lastDir.current = d;
+        autoTurned.current = false;
+        moveTo({ x: p.x + DX[d], y: p.y + DY[d] });
+      }
+      return;
+    }
+    const dx = e.clientX - g.x, dy = e.clientY - g.y;
     if (Math.hypot(dx, dy) < 18) return;
-    swipe(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? E : W) : dy > 0 ? S : N);
-    swipeFrom.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    held.current = [];
+    startRun(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? E : W) : dy > 0 ? S : N);
+    gesture.current = { ...g, x: e.clientX, y: e.clientY };
   };
-  const onPointerUp = () => { swipeFrom.current = null; };
+  const onPointerUp = () => { gesture.current = null; setTracing(false); };
 
-  // ---- sizing: the maze must fit the screen --------------------------------
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const [box, setBox] = useState(320);
-  const [coarse, setCoarse] = useState(false);
   const measure = useCallback(() => {
     const el = wrapRef.current;
     if (!el) return;
     const isCoarse = window.matchMedia("(pointer: coarse)").matches;
     const top = el.getBoundingClientRect().top + window.scrollY;
-    const below = playing && isCoarse ? 172 : 44;
+    const below = playing && isCoarse ? 236 : 44;
     const h = window.innerHeight - top - below;
     setCoarse(isCoarse);
     setBox(Math.max(220, Math.floor(Math.min(el.clientWidth, h, 720))));
@@ -244,10 +332,6 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   }, [measure]);
 
   // ---- drawing --------------------------------------------------------------
-  const cell = Math.max(10, Math.floor((box - 8) / size));
-  const wall = Math.max(2, Math.round(cell * (size > 15 ? 0.16 : 0.13)));
-  const pad = 1;
-  const px = cell * size + pad * 2;
 
   const wallPath = useMemo(() => {
     let d = "";
@@ -290,8 +374,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     if (!visible) continue;
     if (fog && p && Math.hypot(p.x - pos.x, p.y - pos.y) > FOG_R) continue;
     const rec = state.recs[seat.playerId];
-    if (p) tokens.push({ seat, x: p.x, y: p.y, ghost: playing });
-    else if (rec?.kind === "finish") tokens.push({ seat, x: ex, y: ey, ghost: playing });
+    if (rec?.kind === "finish") tokens.push({ seat, x: ex, y: ey, ghost: playing });
+    else if (p) tokens.push({ seat, x: p.x, y: p.y, ghost: playing });
     else if (!playing) tokens.push({ seat, x: sx, y: sy, ghost: false });
   }
   if (me) tokens.push({ seat: me, x: pos.x, y: pos.y, ghost: false });
@@ -300,34 +384,40 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const countdown = playing && !started ? Math.ceil((goAt - now) / 1000) : 0;
   const showGo = playing && started && now - goAt < 600 && !myRec;
   let status: React.ReactNode;
+  // Steps from the flag, for ordering the spectator view (finishers first).
+  const left = (id: string) => {
+    const r = state.recs[id];
+    if (r?.kind === "finish") return -1e6 + r.ms;
+    if (r) return r.dist;
+    const p = peers[id];
+    return p ? dist[p.y * size + p.x] : dist[state.start];
+  };
   if (!playing) {
     status = (
       <div className="flex w-full flex-wrap items-center justify-center gap-x-4 gap-y-1">
-        {seats.map((s) => {
+        {[...seats].sort((a, b) => left(a.playerId) - left(b.playerId)).map((s) => {
           const rec = state.recs[s.playerId];
-          const p = peers[s.playerId];
-          const left = p ? dist[p.y * size + p.x] : dist[state.start];
+          const togo = left(s.playerId);
           return (
             <span key={s.playerId} className="flex items-center gap-1">
               <Sprite sprite={s.sprite} color={s.color} size={22} />
               <b>{s.nickname}</b>
               <span className="text-ink-soft">
-                {rec?.kind === "finish" ? `escaped · ${fmtTime(rec.ms)}` : rec ? `stopped · ${rec.dist} to go` : `${left} steps to go`}
+                {rec?.kind === "finish" ? `escaped · ${fmtTime(rec.ms)}` : rec ? `stopped · ${rec.dist} to go` : `${togo} steps to go`}
               </span>
             </span>
           );
         })}
       </div>
     );
-  } else if (myRec?.kind === "finish" && !outcome) {
-    status = <span>You made it in {fmtTime(myRec.ms)}! Waiting for {opp!.nickname}…</span>;
-  } else if (myRec?.kind === "stop" && !outcome) {
-    status = <span>{oppRec?.kind === "finish" ? `${opp!.nickname} escaped!` : "Time's up!"} Settling the result…</span>;
+  } else if (!outcome && (myRec || firstOut)) {
+    status = <span>{myRec?.kind === "finish" ? `You made it in ${fmtTime(myRec.ms)}!` : firstOut ? `${firstOut.nickname} escaped first!` : "Time's up!"} Settling the result…</span>;
   } else if (outcome) {
     status = <span>{myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}` : "Round over"}</span>;
   } else {
-    const p = opp ? peers[opp.playerId] : undefined;
-    const moving = p && now - p.movedAt < 700;
+    const movingOf = (id: string) => { const p = peers[id]; return !!p && now - p.movedAt < 700; };
+    const movers = others.filter((s) => movingOf(s.playerId)).length;
+    const opp = others[0];
     const shown = limitMs ? Math.max(0, limitMs - elapsed) : elapsed;
     const hurry = limitMs > 0 && shown < 15000 && started;
     status = (
@@ -335,10 +425,19 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         <span className={`tabular-nums ${hurry ? "text-berry-dark" : ""}`}>
           {limitMs ? "⏳ " : "⏱ "}{started ? clock(shown, !!limitMs) : clock(limitMs, true)}
         </span>
-        <span className="flex min-w-0 items-center gap-1 truncate text-sm text-ink-soft">
-          {opp && <Sprite sprite={opp.sprite} color={opp.color} size={20} className={moving ? "sprite-bounce" : ""} />}
-          {opp && (!started ? `${opp.nickname} is ready` : moving ? `${opp.nickname} is on the move` : `${opp.nickname} is thinking…`)}
-        </span>
+        {duel ? (
+          <span className="flex min-w-0 items-center gap-1 truncate text-sm text-ink-soft">
+            <Sprite sprite={opp.sprite} color={opp.color} size={20} className={movingOf(opp.playerId) ? "sprite-bounce" : ""} />
+            {!started ? `${opp.nickname} is ready` : movingOf(opp.playerId) ? `${opp.nickname} is on the move` : `${opp.nickname} is thinking…`}
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-1.5 text-sm text-ink-soft">
+            <span className="flex -space-x-1.5">
+              {others.map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={20} className={movingOf(s.playerId) ? "sprite-bounce" : ""} />)}
+            </span>
+            <span className="truncate">{!started ? `${others.length} rivals ready` : `${movers} of ${others.length} on the move`}</span>
+          </span>
+        )}
       </div>
     );
   }
@@ -360,7 +459,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
           onPointerUp={onPointerUp}
           onPointerCancel={onPointerUp}
         >
-          <svg width={px} height={px} viewBox={`0 0 ${px} ${px}`} className="block rounded-[9px]" role="img" aria-label="Maze">
+          <svg ref={svgRef} width={px} height={px} viewBox={`0 0 ${px} ${px}`} className="block rounded-[9px]" role="img" aria-label="Maze">
             <rect width={px} height={px} fill="#fffdf8" />
             {/* start & exit pads */}
             <rect x={pad + sx * cell + 1} y={pad + sy * cell + 1} width={cell - 2} height={cell - 2} rx={cell * 0.2} fill="#d8f5e9" />
@@ -374,7 +473,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
               const hex = getColor(t.seat.color).hex;
               return (
                 <g key={t.seat.playerId} style={{ transform: `translate(${pad + t.x * cell + off}px, ${pad + t.y * cell + off}px)`, transition: "transform 95ms linear" }} opacity={t.ghost ? 0.7 : 1}>
-                  {!t.ghost && playing && <circle cx={s / 2} cy={s / 2} r={s * 0.56} fill={lighten(hex, 0.55)} />}
+                  {!t.ghost && playing && <circle cx={s / 2} cy={s / 2} r={s * (tracing ? 0.72 : 0.56)} fill={lighten(hex, tracing ? 0.35 : 0.55)} style={{ transition: "r 120ms" }} />}
                   <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} />
                 </g>
               );
@@ -392,10 +491,15 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         </div>
       </div>
 
-      {playing && coarse && <DPad color={myHex} onDown={press} onUp={release} disabled={frozen && started} />}
+      {playing && coarse && (
+        <>
+          <p className="text-center text-xs font-bold text-ink-soft">Drag your creature, or tap an arrow to run to the next fork</p>
+          <DPad color={myHex} onDown={press} onUp={release} disabled={frozen && started} />
+        </>
+      )}
       {playing && !coarse && (
-        <p className="text-sm font-semibold text-ink-soft">
-          Arrow keys or WASD · hold to keep running, corridors bend with you
+        <p className="text-center text-sm font-semibold text-ink-soft">
+          Drag your creature with the mouse, or tap an arrow key / WASD to run to the next fork (hold to keep going)
         </p>
       )}
     </div>
@@ -424,7 +528,7 @@ function DPad({ color, onDown, onUp, disabled }: { color: string; onDown: (d: Di
       key={d}
       aria-label={label}
       disabled={disabled}
-      className="grid h-14 w-14 place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
+      className="grid h-[3.75rem] w-[3.75rem] place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
       style={{ gridArea: area, background: lighten(color, 0.6), boxShadow: "0 3px 0 var(--color-ink)", touchAction: "none" }}
       onPointerDown={(e) => { e.preventDefault(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); onDown(d); }}
       onPointerUp={() => onUp(d)}
@@ -432,13 +536,13 @@ function DPad({ color, onDown, onUp, disabled }: { color: string; onDown: (d: Di
       onLostPointerCapture={() => onUp(d)}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <svg width="22" height="22" viewBox="0 0 22 22" style={{ transform: `rotate(${rot}deg)` }}>
+      <svg width="26" height="26" viewBox="0 0 22 22" style={{ transform: `rotate(${rot}deg)` }}>
         <path d="M11 4L18 15H4Z" fill="#3d2c3e" strokeLinejoin="round" stroke="#3d2c3e" strokeWidth="2" />
       </svg>
     </button>
   );
   return (
-    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 3.5rem)" }}>
+    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 3.75rem)" }}>
       {btn(N, "Up", "u", 0)}
       {btn(W, "Left", "l", -90)}
       {btn(E, "Right", "r", 90)}
