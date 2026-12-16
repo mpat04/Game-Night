@@ -3,12 +3,13 @@ import { fleetHunt } from "./fleet-hunt";
 import { mirrorMaze } from "./mirror-maze";
 import { stackDuel } from "./stack-duel";
 import { ticTacTwist } from "./tic-tac-twist";
+import { wordGridRush } from "./word-grid-rush";
 
 // Each game keeps its own state and move types; the match layer treats them opaquely.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyGame = GameDefinition<any, any, any>;
 
-export const GAMES: AnyGame[] = [ticTacTwist, fleetHunt, mirrorMaze, stackDuel];
+export const GAMES: AnyGame[] = [ticTacTwist, fleetHunt, mirrorMaze, stackDuel, wordGridRush];
 
 export function getGame(id: string): AnyGame | undefined {
   return GAMES.find((g) => g.id === id);
