@@ -29,18 +29,19 @@ function Thumbnail({ size = 80 }: { size?: number }) {
 export const stackDuel: GameDefinition<State, Move, Seats> = {
   id: "stack-duel",
   name: "Stack Duel",
-  tagline: "2 to 8 take turns stacking. Don't be the one who topples it.",
+  tagline: "Take turns stacking. Don't be the one who topples it. Or climb solo.",
   howTo: [
     "A crane swings the next block over the shared tower.",
     "On your turn, tap (or press Space) to drop it.",
     "Every block's load must balance on the block below it.",
     "Turns go around the table. Miss the top or tip the tower and you lose.",
     "With 3 or more players, whoever placed the last safe block wins.",
+    "Alone, it's a climb: see how high you can build before it falls.",
     "It starts easy: wide blocks and a slow, short swing. As the tower grows, blocks shrink and the crane speeds up.",
   ],
   accent: "#FFA94D",
   minutes: "3 min",
-  players: { min: 2, max: 8 },
+  players: { min: 1, max: 8 },
   settings: [
     {
       key: "speed", label: "Crane speed", default: "normal",

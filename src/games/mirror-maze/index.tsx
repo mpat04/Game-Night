@@ -30,7 +30,7 @@ export const mirrorMaze: GameDefinition<State, Move, Seats> = {
   name: "Mirror Maze",
   tagline: "Same maze, same start. Race up to 8 friends to the flag!",
   howTo: [
-    "2 to 8 racers get the very same maze and start in the green corner.",
+    "Up to 8 racers get the very same maze and start in the green corner. Alone, it's a time trial against your best.",
     "First one to reach the flag wins.",
     "Drag your creature along the paths with a finger or the mouse.",
     "Or tap an arrow (or arrow key / WASD) to run to the next fork. Hold it to keep going.",
@@ -38,7 +38,7 @@ export const mirrorMaze: GameDefinition<State, Move, Seats> = {
   ],
   accent: "#B197FC",
   minutes: "1–4 min",
-  players: { min: 2, max: 8 },
+  players: { min: 1, max: 8 },
   settings: [
     {
       key: "difficulty",

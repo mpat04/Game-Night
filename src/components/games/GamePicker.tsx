@@ -110,7 +110,7 @@ function GameSetup({ game, players, myId, onStart }: {
 }) {
   const [{ settings, bestOf }, setConfig] = useState(() => savedSettings(game));
   const { min, max } = playerRange(game);
-  const party = max > 2;
+  const party = max > 2 || min < 2;
   // Default: me plus the next players to join, as many as fit.
   const [picked, setPicked] = useState<string[]>(() => {
     const ids = players.map((p) => p.playerId);
@@ -129,7 +129,8 @@ function GameSetup({ game, players, myId, onStart }: {
   }
   function start() {
     const seats = present.map((id) => toSeat(players.find((p) => p.playerId === id)!));
-    onStart(game.id, settings, bestOf, seats);
+    // A solo run is always a single game.
+    onStart(game.id, settings, seats.length === 1 ? 1 : bestOf, seats);
   }
 
   return (
@@ -189,15 +190,15 @@ function GameSetup({ game, players, myId, onStart }: {
             onChange={(v) => update({ bestOf, settings: { ...settings, [def.key]: v } })}
           />
         ))}
-        <Segmented
+        {present.length !== 1 && <Segmented
           label="Match length"
           options={BEST_OF_OPTIONS.map((n) => ({ value: n, label: n === 1 ? "One game" : `Best of ${n}` }))}
           value={bestOf}
           onChange={(v) => update({ settings, bestOf: Number(v) })}
-        />
+        />}
 
         <button className="btn btn-primary w-full" disabled={!ok} onClick={start}>
-          Start {game.name}{party && ok ? ` · ${present.length} players` : ""}
+          Start {game.name}{party && ok ? (present.length === 1 ? " · solo" : ` · ${present.length} players`) : ""}
         </button>
       </section>
     </div>

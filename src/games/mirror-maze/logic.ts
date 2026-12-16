@@ -141,6 +141,13 @@ export function outcome(state: State): Outcome | null {
   const recs = state.players.map((id) => state.recs[id]);
   const finishes = recs.filter((r): r is Extract<Rec, { kind: "finish" }> => r?.kind === "finish");
   const duel = state.players.length === 2;
+  if (state.players.length === 1) {
+    const r = recs[0];
+    if (!r) return null;
+    return r.kind === "finish"
+      ? { winner: state.players[0], headline: `Escaped in ${fmtTime(r.ms)}!`, reason: "Solo time trial" }
+      : { winner: null, headline: "Time's up!", reason: `You were ${steps(r.dist)} from the flag.` };
+  }
   if (finishes.length) {
     const best = Math.min(...finishes.map((r) => r.ms));
     const winners = state.players.filter((id) => { const r = state.recs[id]; return r?.kind === "finish" && r.ms === best; });

@@ -173,6 +173,14 @@ export function applyMove(s: State, move: Move, by: string): State | null {
 }
 
 export function outcomeOf(s: State): Outcome | null {
+  if (s.players.length === 1) {
+    if (s.toppled && s.settled) {
+      const h = s.blocks.length - 1;
+      return { winner: null, headline: `Height ${h}!`, reason: s.toppled.miss ? "Then a block missed the top." : "Then the tower toppled." };
+    }
+    if (!s.toppled && s.turn >= MAX_BLOCKS) return { winner: s.players[0], headline: `Height ${MAX_BLOCKS}!`, reason: "You stacked it to the clouds!" };
+    return null;
+  }
   if (s.toppled && s.settled) {
     // With two players the other one wins; with more, whoever placed the last safe block.
     const winner = s.players[seatBefore(s, s.toppled.by)];

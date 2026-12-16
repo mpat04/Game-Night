@@ -31,7 +31,8 @@ export type InitContext<T extends Seats = [Seat, Seat]> = {
   round: number;
 };
 
-export type Outcome = { winner: string | null; reason?: string };
+/** `headline` replaces the default "X wins!" title, e.g. for solo results like "Height 12!". */
+export type Outcome = { winner: string | null; reason?: string; headline?: string };
 
 export type BoardProps<S, M, T extends Seats = [Seat, Seat]> = {
   state: S;
@@ -67,7 +68,7 @@ export interface GameDefinition<S, M, T extends Seats = [Seat, Seat]> {
   /** Hex accent color for the catalog card. */
   accent: string;
   minutes: string;
-  /** How many can play at once. Defaults to exactly 2. */
+  /** How many can play at once. Defaults to exactly 2. min 1 allows solo play. */
   players?: { min: number; max: number };
   settings: SettingDef[];
   init(ctx: InitContext<T>): S;

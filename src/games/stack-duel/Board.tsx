@@ -27,7 +27,20 @@ function viewTopFor(n: number, hu: number) {
   return Math.max(hu - 0.8, wanted);
 }
 
-export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<State, Move, Seats>) {
+export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: BoardProps<State, Move, Seats>) {
+  // Solo climb: personal best height per setup, on this device only.
+  const solo = seats.length === 1;
+  const bestKey = `gn-best:stack-duel:${state.speed}:${settings.blocks === "even" ? "even" : "mixed"}${state.windOn ? ":wind" : ""}`;
+  const [best] = useState<number | null>(() => {
+    if (!solo || mySeat === null) return null;
+    try { const v = Number(localStorage.getItem(bestKey)); return v > 0 ? v : null; } catch { return null; }
+  });
+  const finalHeight = state.toppled ? state.blocks.length - 1 : state.turn >= MAX_BLOCKS ? MAX_BLOCKS : null;
+  const newBest = solo && mySeat !== null && finalHeight !== null && finalHeight > 0 && (best === null || finalHeight > best);
+  useEffect(() => {
+    if (newBest && finalHeight !== null) try { localStorage.setItem(bestKey, String(finalHeight)); } catch { /* ignore */ }
+  }, [newBest, finalHeight, bestKey]);
+
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 460 });
   const [now, setNow] = useState(0);
@@ -190,7 +203,9 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
     drop(false);
   };
 
-  const hint = toppled
+  const hint = toppled && solo
+    ? `${toppled.miss ? "Missed!" : "Toppled!"} Height ${finalHeight}${newBest ? " · New best!" : best !== null ? ` · Best ${best}` : ""}`
+    : toppled
     ? `${seats[toppled.by].nickname} ${toppled.miss ? "missed the tower!" : "toppled the tower!"}`
     : state.turn >= MAX_BLOCKS ? "Sky high!"
       : myTurn ? "Tap anywhere to drop (or press Space)"
@@ -205,6 +220,7 @@ export function Board({ state, seats, mySeat, sendMove, roundKey }: BoardProps<S
       {/* HUD */}
       <div className="flex flex-wrap items-center gap-1.5 border-b-[3px] border-ink bg-paper px-2 py-1.5 text-sm font-extrabold sm:gap-2 sm:px-3">
         <span className="rounded-full border-2 border-ink bg-butter px-2">Height {n - (toppled ? 1 : 0)}</span>
+        {solo && best !== null && <span className="rounded-full border-2 border-ink bg-mintbg px-2">Best {best}</span>}
         {!toppled && (
           <span className="rounded-full border-2 border-ink bg-paper px-2" title="Blocks shrink and the crane speeds up as the tower grows">
             {rampLabel(rampOf(state.turn))}

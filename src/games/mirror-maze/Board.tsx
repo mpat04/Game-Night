@@ -4,7 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Sprite } from "@/components/Sprite";
 import { getColor, lighten } from "@/lib/colors";
 import type { BoardProps, Seats } from "../types";
-import { DIRS, DX, DY, E, N, OPP, S, W, exits, fmtTime, type Dir, type Move, type State } from "./logic";
+import { DIRS, DX, DY, E, N, OPP, S, W, exits, fmtTime, levelOf, type Dir, type Move, type State } from "./logic";
 
 const COUNTDOWN_MS = 3000;
 const RUN_STEP_MS = 75; // runs glide ~13 cells/s
@@ -38,6 +38,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const others = useMemo(() => seats.filter((s) => s.playerId !== myId), [seats, myId]);
   const duel = seats.length === 2;
   const myRec = state.recs[myId];
+  const solo = seats.length === 1;
   const firstOut = others.find((s) => state.recs[s.playerId]?.kind === "finish") ?? null;
 
   // ---- local per-device clock & position (survive a refresh) --------------
@@ -138,6 +139,17 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const wall = Math.max(2, Math.round(cell * (size > 15 ? 0.16 : 0.13)));
   const pad = 1;
   const px = cell * size + pad * 2;
+
+  // ---- solo time trial: personal best per difficulty (this device only) ----
+  const bestKey = `gn-best:mirror-maze:${levelOf(settings)}${settings.fog === true ? ":fog" : ""}`;
+  const [best] = useState<number | null>(() => {
+    if (!solo || !playing) return null;
+    try { const v = Number(localStorage.getItem(bestKey)); return v > 0 ? v : null; } catch { return null; }
+  });
+  const newBest = solo && myRec?.kind === "finish" && (best === null || myRec.ms < best);
+  useEffect(() => {
+    if (newBest && myRec?.kind === "finish") try { localStorage.setItem(bestKey, String(myRec.ms)); } catch { /* ignore */ }
+  }, [newBest, myRec, bestKey]);
 
   // ---- movement engine -----------------------------------------------------
   // Arrows (on-screen or keyboard): a tap runs to the next fork; holding keeps
@@ -413,7 +425,12 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   } else if (!outcome && (myRec || firstOut)) {
     status = <span>{myRec?.kind === "finish" ? `You made it in ${fmtTime(myRec.ms)}!` : firstOut ? `${firstOut.nickname} escaped first!` : "Time's up!"} Settling the result…</span>;
   } else if (outcome) {
-    status = <span>{myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}` : "Round over"}</span>;
+    status = (
+      <span>
+        {myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}` : "Round over"}
+        {newBest ? " · New best!" : solo && best !== null ? ` · Best ${fmtTime(best)}` : ""}
+      </span>
+    );
   } else {
     const movingOf = (id: string) => { const p = peers[id]; return !!p && now - p.movedAt < 700; };
     const movers = others.filter((s) => movingOf(s.playerId)).length;
@@ -425,7 +442,9 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         <span className={`tabular-nums ${hurry ? "text-berry-dark" : ""}`}>
           {limitMs ? "⏳ " : "⏱ "}{started ? clock(shown, !!limitMs) : clock(limitMs, true)}
         </span>
-        {duel ? (
+        {solo ? (
+          <span className="truncate text-sm text-ink-soft">{best !== null ? `Best ${fmtTime(best)}` : "Solo time trial"}</span>
+        ) : duel ? (
           <span className="flex min-w-0 items-center gap-1 truncate text-sm text-ink-soft">
             <Sprite sprite={opp.sprite} color={opp.color} size={20} className={movingOf(opp.playerId) ? "sprite-bounce" : ""} />
             {!started ? `${opp.nickname} is ready` : movingOf(opp.playerId) ? `${opp.nickname} is on the move` : `${opp.nickname} is thinking…`}
