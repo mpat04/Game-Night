@@ -34,11 +34,12 @@ export const snakeArena: GameDefinition<State, Move, Seats> = {
     "Eat berries to grow one longer.",
     "Bump into a wall, any snake (even yourself) or another head and you're out.",
     "Last snake slithering wins. If time runs out, the longest snake wins.",
+    "Bots (square eyes, little antenna) can join in. Playing alone? Grow as long as you can, or try to outlast the bots.",
     "Keys: arrows or WASD. Phone: swipe on the arena or use the big pad.",
   ],
   accent: "#38D9A9",
   minutes: "2–3 min",
-  players: { min: 2, max: 8 },
+  players: { min: 1, max: 8 },
   settings: [
     {
       key: "speed",
@@ -73,6 +74,13 @@ export const snakeArena: GameDefinition<State, Move, Seats> = {
       help: "When time runs out, the longest snake still going wins.",
       options: [{ value: 120, label: "2 min" }, { value: 180, label: "3 min" }, { value: 0, label: "None" }],
       default: 180,
+    },
+    {
+      key: "bots",
+      label: "Bots",
+      help: "Computer snakes that join the round. Never more than 8 snakes in all.",
+      options: [{ value: 0, label: "None" }, { value: 1, label: "1" }, { value: 2, label: "2" }, { value: 3, label: "3" }],
+      default: 0,
     },
   ],
   init,

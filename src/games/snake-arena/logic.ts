@@ -6,13 +6,14 @@ import type { InitContext, Outcome, Seats, Settings } from "../types";
 // the only stored move is the referee's single "end" move with the result.
 // ---------------------------------------------------------------------------
 
-export type EndWhy = "last" | "crash" | "time";
+export type EndWhy = "last" | "crash" | "time" | "bots";
 export type EndMove = {
   type: "end";
+  /** A playerId, a bot id ("bot:0"…) or null for a tie. */
   winner: string | null;
-  /** playerIds, best first. */
+  /** playerIds and bot ids, best first. */
   ranking: string[];
-  /** Final length per seat (seat order). */
+  /** Final length per snake (seats in seat order, then bots). */
   lengths: number[];
   why: EndWhy;
 };
@@ -20,34 +21,68 @@ export type Move = EndMove;
 
 export type State = {
   players: string[];
+  /** Computer-controlled snakes that join the round (simulated on every device). */
+  bots: number;
   end: (EndMove & { reason: string }) | null;
 };
 
+export const MAX_SNAKES = 8;
+export const BOT_NAMES = ["Bot Pip", "Bot Mo", "Bot Tess"];
+export const botId = (k: number) => `bot:${k}`;
+export const isBotId = (id: string | null): id is string => !!id && id.startsWith("bot:");
+export const botName = (id: string) => BOT_NAMES[Number(id.slice(4))] ?? "Bot";
+
+/** How many bots join: the host's pick, capped so there are never more than 8 snakes. */
+export function botsOf(settings: Settings, seats: number) {
+  const b = Number(settings.bots);
+  return Number.isInteger(b) ? Math.max(0, Math.min(b, BOT_NAMES.length, MAX_SNAKES - seats)) : 0;
+}
+
+/** Every snake's id in sim order: seats first, then bots. */
+export function snakeIds(players: string[], bots: number) {
+  return [...players, ...Array.from({ length: bots }, (_, k) => botId(k))];
+}
+
 export function init(ctx: InitContext<Seats>): State {
-  return { players: [...ctx.players], end: null };
+  return { players: [...ctx.players], bots: botsOf(ctx.settings, ctx.players.length), end: null };
 }
 
 export function apply(state: State, move: Move, by: string): State | null {
   if (state.end || !state.players.includes(by) || !move || typeof move !== "object" || move.type !== "end") return null;
   const { winner, ranking, lengths, why } = move;
-  const n = state.players.length;
-  if (winner !== null && !state.players.includes(winner)) return null;
-  if (!Array.isArray(ranking) || ranking.length !== n || new Set(ranking).size !== n || !ranking.every((p) => state.players.includes(p))) return null;
+  const ids = snakeIds(state.players, state.bots);
+  const n = ids.length;
+  if (winner !== null && !ids.includes(winner)) return null;
+  if (!Array.isArray(ranking) || ranking.length !== n || new Set(ranking).size !== n || !ranking.every((p) => ids.includes(p))) return null;
   if (!Array.isArray(lengths) || lengths.length !== n || !lengths.every((l) => Number.isInteger(l) && l >= 0 && l < 100000)) return null;
-  if (why !== "last" && why !== "crash" && why !== "time") return null;
-  const best = winner === null ? 0 : lengths[state.players.indexOf(winner)];
-  const reason =
-    why === "last" ? `Last snake slithering, ${best} long`
-    : why === "crash" ? (winner ? `Longest of the last ones standing (${best})` : "The last snakes crashed out together")
-    : winner ? `Time's up! Longest snake: ${best}` : "Time's up with a tie for longest";
+  if (why !== "last" && why !== "crash" && why !== "time" && why !== "bots") return null;
+  if (why === "bots" && !state.bots) return null;
+  const best = winner === null ? 0 : lengths[ids.indexOf(winner)];
+  const solo = state.players.length === 1;
+  let reason: string;
+  if (solo && !state.bots) reason = why === "time" ? "Time's up, and you were still slithering!" : "Then you crashed.";
+  else if (why === "bots") reason = winner ? `Every player crashed. Longest bot left: ${best}` : "Every player crashed, and the bots tied for longest";
+  else if (why === "last") reason = `Last snake slithering, ${best} long`;
+  else if (why === "crash") reason = winner ? `Longest of the last ones standing (${best})` : "The last snakes crashed out together";
+  else reason = winner ? `Time's up! Longest snake: ${best}` : "Time's up with a tie for longest";
   return {
     players: state.players,
+    bots: state.bots,
     end: { type: "end", winner, ranking: [...ranking], lengths: [...lengths], why, reason },
   };
 }
 
 export function outcome(state: State): Outcome | null {
-  return state.end ? { winner: state.end.winner, reason: state.end.reason } : null;
+  const e = state.end;
+  if (!e) return null;
+  const solo = state.players.length === 1;
+  if (solo && !state.bots) {
+    // Solo: grow as long as you can.
+    return { winner: e.why === "time" ? state.players[0] : null, headline: `Length ${e.lengths[0]}!`, reason: e.reason };
+  }
+  if (isBotId(e.winner)) return { winner: null, headline: `${botName(e.winner)} wins!`, reason: e.reason };
+  if (solo && e.winner === state.players[0]) return { winner: e.winner, headline: "You outlasted the bots!", reason: e.reason };
+  return { winner: e.winner, reason: e.reason };
 }
 
 // ---------------------------------------------------------------------------
@@ -86,7 +121,10 @@ export type Cfg = {
   startTick: number;
   /** Round ends when tick reaches this (0 = no limit). */
   endTick: number;
+  /** All snakes: seated players first, then bots. */
   n: number;
+  /** How many of the snakes are bots (the last ones). */
+  bots: number;
 };
 
 export const SPEEDS: Record<string, number> = { slow: 6, normal: 8, fast: 11 };
@@ -94,7 +132,9 @@ export const ARENAS: Record<string, [number, number]> = { small: [24, 18], mediu
 export const SNAPSHOT_EVERY = 3;
 const START_LEN = 3;
 
-export function configOf(settings: Settings, n: number): Cfg {
+export function configOf(settings: Settings, seats: number): Cfg {
+  const bots = botsOf(settings, seats);
+  const n = seats + bots;
   const tps = SPEEDS[String(settings.speed)] ?? SPEEDS.normal;
   const [cols, rows] = ARENAS[String(settings.arena)] ?? ARENAS.medium;
   const lots = settings.food === "lots";
@@ -109,6 +149,7 @@ export function configOf(settings: Settings, n: number): Cfg {
     startTick,
     endTick: secs ? startTick + secs * tps : 0,
     n,
+    bots,
   };
 }
 
@@ -205,6 +246,7 @@ export function step(sim: Sim, cfg: Cfg, turns: readonly (Turn | null | undefine
     // Turning back into your own neck is ignored.
     if (s.alive && neighbor(cfg, s.body[0], t.dir) !== s.body[1]) s.dir = t.dir;
   });
+  if (cfg.bots && tick > cfg.startTick) steerBots(sim, cfg, snakes, tick);
   let food = sim.food;
   if (tick > cfg.startTick) {
     food = [...food];
@@ -233,17 +275,104 @@ export function step(sim: Sim, cfg: Cfg, turns: readonly (Turn | null | undefine
   return refill({ tick, snakes, food, rng: sim.rng }, cfg);
 }
 
+// ---------------------------------------------------------------------------
+// Bots. Steered inside step() from the sim alone, so every device agrees.
+// ---------------------------------------------------------------------------
+
+const FLOOD_LIMIT = 16;
+/** Bots only notice berries this close (in steps), so they wander a bit. */
+const SIGHT = 12;
+
+/** A repeatable 0..1 number for this bot on this tick (doesn't touch sim.rng). */
+function botNoise(sim: Sim, tick: number, i: number, salt: number) {
+  return rnd((sim.rng ^ Math.imul(tick, 0x9e3779b1) ^ Math.imul(i + 1, 0x85ebca6b) ^ salt) >>> 0)[0];
+}
+
+function steerBots(sim: Sim, cfg: Cfg, snakes: Snake[], tick: number) {
+  const total = cfg.cols * cfg.rows;
+  // Cells that will still be filled after everyone moves (tails that move on are free).
+  const blocked = new Uint8Array(total);
+  for (const s of snakes) {
+    if (!s.alive) continue;
+    const keep = s.grow > 0 ? s.body.length : s.body.length - 1;
+    for (let k = 0; k < keep; k++) blocked[s.body[k]] = 1;
+  }
+  const humans = cfg.n - cfg.bots;
+  for (let i = humans; i < cfg.n; i++) {
+    const me = snakes[i];
+    if (!me.alive) continue;
+    // Cells another head could step into next: risky (both crash).
+    const danger = new Uint8Array(total);
+    snakes.forEach((o, j) => {
+      if (j === i || !o.alive) return;
+      for (let d = 0; d < 4; d++) {
+        const c = neighbor(cfg, o.body[0], d as Dir);
+        if (c >= 0) danger[c] = 1;
+      }
+    });
+    // Now and then a bot gets distracted and stops chasing berries: keeps them beatable.
+    const lazy = botNoise(sim, tick, i, 0x1234) < 0.2;
+    let best = me.dir, bestScore = -Infinity;
+    for (let d = 0; d < 4; d++) {
+      if (d === (me.dir + 2) % 4) continue;
+      const c = neighbor(cfg, me.body[0], d as Dir);
+      let score: number;
+      if (c < 0 || blocked[c]) score = -1e6;
+      else {
+        const space = flood(cfg, blocked, c, FLOOD_LIMIT);
+        const need = Math.min(FLOOD_LIMIT, me.body.length + 2);
+        score = space >= need ? 0 : -2000 + space * 50;
+        if (danger[c]) score -= 600;
+        if (!lazy) score -= Math.min(SIGHT, foodDist(cfg, c, sim.food)) * 4;
+        if (d === me.dir) score += 1;
+      }
+      score += botNoise(sim, tick, i, d) * 3;
+      if (score > bestScore) { bestScore = score; best = d as Dir; }
+    }
+    me.dir = best;
+  }
+}
+
+function flood(cfg: Cfg, blocked: Uint8Array, start: number, limit: number) {
+  const seen = new Set<number>([start]);
+  const queue = [start];
+  for (let q = 0; q < queue.length && seen.size < limit; q++) {
+    for (let d = 0; d < 4; d++) {
+      const c = neighbor(cfg, queue[q], d as Dir);
+      if (c < 0 || blocked[c] || seen.has(c)) continue;
+      seen.add(c);
+      queue.push(c);
+    }
+  }
+  return seen.size;
+}
+
+function foodDist(cfg: Cfg, cell: number, food: number[]) {
+  if (!food.length) return 0;
+  const x = cell % cfg.cols, y = Math.floor(cell / cfg.cols);
+  let best = Infinity;
+  for (const f of food) {
+    let dx = Math.abs((f % cfg.cols) - x), dy = Math.abs(Math.floor(f / cfg.cols) - y);
+    if (cfg.wrap) { dx = Math.min(dx, cfg.cols - dx); dy = Math.min(dy, cfg.rows - dy); }
+    best = Math.min(best, dx + dy);
+  }
+  return best;
+}
+
 export function aliveCount(sim: Sim) {
   return sim.snakes.filter((s) => s.alive).length;
 }
 
 export function finished(sim: Sim, cfg: Cfg) {
   if (sim.tick <= cfg.startTick) return false;
+  const humans = cfg.n - cfg.bots;
+  // With bots, there's no point watching them once every player is out.
+  if (cfg.bots && !sim.snakes.slice(0, humans).some((s) => s.alive)) return true;
   return aliveCount(sim) <= (cfg.n >= 2 ? 1 : 0) || (cfg.endTick > 0 && sim.tick >= cfg.endTick);
 }
 
-/** The referee's end move for a finished sim. */
-export function result(sim: Sim, players: string[]): EndMove {
+/** The referee's end move for a finished sim. `players` = every snake's id (see snakeIds). */
+export function result(sim: Sim, players: string[], bots = 0): EndMove {
   const lengths = sim.snakes.map((s) => s.body.length);
   const idx = players.map((_, i) => i);
   const key = (i: number) => {
@@ -258,7 +387,9 @@ export function result(sim: Sim, players: string[]): EndMove {
   const alive = idx.filter((i) => sim.snakes[i].alive);
   let pool: number[];
   let why: EndWhy;
+  const humans = players.length - bots;
   if (alive.length === 1 && players.length >= 2) { pool = alive; why = "last"; }
+  else if (alive.length > 0 && bots && alive.every((i) => i >= humans)) { pool = alive; why = "bots"; }
   else if (alive.length === 0) {
     const last = Math.max(...sim.snakes.map((s) => s.died));
     pool = idx.filter((i) => sim.snakes[i].died === last);
