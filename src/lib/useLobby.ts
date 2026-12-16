@@ -51,6 +51,7 @@ export function useLobby(code: string) {
 
   const idRef = useRef<Identity | null>(null);
   const roomRef = useRef<RoomChannel | null>(null);
+  const gameListeners = useRef(new Set<(msg: unknown) => void>());
   const meRef = useRef<PlayerPresence | null>(null);
   const backend = getBackend();
 
@@ -121,7 +122,9 @@ export function useLobby(code: string) {
     });
     room.onStatus(setConnected);
     room.onEvent(async (ev) => {
-      if (ev.type === "refresh") {
+      if (ev.type === "game") {
+        for (const fn of gameListeners.current) fn(ev.msg);
+      } else if (ev.type === "refresh") {
         applyResult(await backend.getLobby(code));
       } else if (ev.type === "kick" && ev.target === id.playerId) {
         // Confirm with the server so a fake message can't kick anyone.
@@ -248,9 +251,16 @@ export function useLobby(code: string) {
       } catch { /* leaving anyway */ }
     },
     refresh,
+    sendGame: (msg: unknown) => roomRef.current?.send({ type: "game", msg }),
   };
+
+  const subscribeGame = useCallback((fn: (msg: unknown) => void) => {
+    const set = gameListeners.current;
+    set.add(fn);
+    return () => { set.delete(fn); };
+  }, []);
 
   const othersFull = accepted.filter((p) => p.playerId !== myId).length >= MAX_PLAYERS;
 
-  return { phase, lobby, players: accepted, me, isHost, connected, conflict, error, presenceReady, othersFull, backendKind: backend.kind, actions };
+  return { phase, lobby, players: accepted, me, isHost, connected, conflict, error, presenceReady, othersFull, backendKind: backend.kind, actions, subscribeGame, myId };
 }
