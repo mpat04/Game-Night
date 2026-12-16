@@ -37,10 +37,11 @@ export const wordGridRush: GameDefinition<State, Move, Seats> = {
     "You can also tap letters and press Submit, or just type on a keyboard and press Enter.",
     "Longer words score more: 3–4 letters 1 point, 5 = 2, 6 = 3, 7 = 5, 8 or more = 11.",
     "Your words stay secret until time is up. Then everyone's lists are compared.",
+    "Playing solo? Chase your personal best for each grid size and time.",
   ],
   accent: "#FFA94D",
   minutes: "2–4 min",
-  players: { min: 2, max: 8 },
+  players: { min: 1, max: 8 },
   settings: [
     {
       key: "size",

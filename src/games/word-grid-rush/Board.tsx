@@ -415,7 +415,10 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
       </div>
 
       {outcome && res && (
-        <Results seats={seats} myId={myId} res={res} state={state} missed={missed} pick={pick} onPick={setPick} loading={!dict} />
+        <>
+          {state.players.length === 1 && mySeat !== null && <PersonalBest state={state} score={res[0]?.score ?? 0} roundKey={roundKey} />}
+          <Results seats={seats} myId={myId} res={res} state={state} missed={missed} pick={pick} onPick={setPick} loading={!dict} />
+        </>
       )}
     </div>
   );
@@ -442,6 +445,32 @@ function Standings({ seats, myId, state, peers, mine, over }: {
           {done && <span title="Handed in" aria-label="handed in">✓</span>}
         </span>
       ))}
+    </div>
+  );
+}
+
+/** Solo runs: best score on this device for the same grid size, time and shortest word. */
+function PersonalBest({ state, score, roundKey }: { state: State; score: number; roundKey: string }) {
+  const key = `wgr-best:${state.size}:${state.time}:${state.minLen}`;
+  // Read the previous best once per round (before this round's score is saved).
+  const [prev] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(key) ?? "null") as { best: number; prev?: number; round: string } | null;
+      if (!saved) return 0;
+      // After a refresh this round's score is already saved; don't call it a new best twice.
+      return saved.round === roundKey ? saved.prev ?? 0 : saved.best;
+    } catch { return 0; }
+  });
+  useEffect(() => {
+    if (score <= prev) return;
+    try { localStorage.setItem(key, JSON.stringify({ best: score, prev, round: roundKey })); } catch { /* storage full */ }
+  }, [key, score, prev, roundKey]);
+  const fresh = score > prev;
+  return (
+    <div className={`card flex items-center justify-center gap-2 p-3 text-center font-display text-lg font-semibold ${fresh ? "bg-butter" : ""}`}>
+      {fresh
+        ? prev > 0 ? `New personal best! You beat ${prev}.` : "First score on this grid size. Beat it next time!"
+        : `Your best on ${state.size}×${state.size} in ${state.time}s: ${prev} points`}
     </div>
   );
 }
@@ -493,8 +522,8 @@ function Results({ seats, myId, res, state, missed, pick, onPick, loading }: {
         {missed ? (
           <>
             <p className="text-sm text-ink-soft">
-              The grid hid {plural(missed.total, "word")}; together you found {missed.got}.
-              {state.shared === "zero" ? " Shared words scored zero." : " Shared words counted for everyone."}
+              The grid hid {plural(missed.total, "word")}; {state.players.length === 1 ? "you" : "together you"} found {missed.got}.
+              {state.players.length === 1 ? "" : state.shared === "zero" ? " Shared words scored zero." : " Shared words counted for everyone."}
             </p>
             <ul className="mt-2 flex flex-wrap gap-1.5">
               {missed.best.map((w) => (

@@ -238,6 +238,14 @@ export function outcome(state: State): Outcome | null {
   if (!isOver(state)) return null;
   const res = results(state);
   const top = res[0]?.score ?? 0;
+  if (state.players.length === 1) {
+    const n = res[0]?.words.length ?? 0;
+    return {
+      winner: top > 0 ? state.players[0] : null,
+      headline: `${top} point${top === 1 ? "" : "s"}!`,
+      reason: n ? `You found ${n} word${n === 1 ? "" : "s"}.` : "No words this time. Give it another go!",
+    };
+  }
   if (top <= 0) return { winner: null, reason: "Nobody scored a point this time." };
   const leaders = res.filter((r) => r.score === top);
   const name = (id: string) => state.names[id] || "A player";
