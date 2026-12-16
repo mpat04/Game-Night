@@ -32,7 +32,17 @@ export type GameMsg =
 export function isNewer(incoming: GameSession, current: GameSession | null) {
   if (!current) return true;
   if (incoming.stamp !== current.stamp) return incoming.stamp > current.stamp;
-  return incoming.id === current.id && incoming.moves.length > current.moves.length;
+  if (incoming.id !== current.id) return false;
+  if (incoming.moves.length !== current.moves.length) return incoming.moves.length > current.moves.length;
+  // Same length but different moves: two devices applied conflicting moves in a
+  // different order. Settle on the copy whose first differing move id sorts
+  // lowest, so every device converges on the same history.
+  for (let i = 0; i < incoming.moves.length; i++) {
+    const a = incoming.moves[i].id;
+    const b = current.moves[i].id;
+    if (a !== b) return a < b;
+  }
+  return false;
 }
 
 export const BEST_OF_OPTIONS = [1, 3, 5] as const;

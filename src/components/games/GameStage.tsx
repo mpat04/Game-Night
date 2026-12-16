@@ -151,7 +151,7 @@ function ResultCard({ seats, winner, reason, myId, matchOver, champion, wins, be
 
   if (hidden) {
     return (
-      <button className="btn btn-primary fixed bottom-4 left-1/2 z-30 -translate-x-1/2" onClick={() => setHidden(false)}>
+      <button className="btn btn-primary btn-small fixed bottom-3 right-3 z-30" onClick={() => setHidden(false)}>
         Show result
       </button>
     );
