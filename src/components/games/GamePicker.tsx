@@ -152,7 +152,7 @@ function GameSetup({ game, players, myId, onStart }: {
           <h2 className="mb-1.5 font-display text-lg font-semibold">Who&apos;s playing? <span className="text-ink-soft">{min === max ? `pick ${min}` : `pick ${min}–${max}`}</span></h2>
           {players.length < min ? (
             <p className="rounded-xl border-[3px] border-dashed border-line p-3 text-ink-soft">
-              You need one more player. Share the lobby code to invite a friend.
+              You need {min - players.length === 1 ? "one more player" : `${min - players.length} more players`}. Share the lobby code to invite {min - players.length === 1 ? "a friend" : "friends"}.
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
