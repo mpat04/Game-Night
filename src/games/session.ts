@@ -10,10 +10,11 @@ export type GameSession = {
   gameId: string;
   settings: Settings;
   bestOf: number;
-  seats: [Seat, Seat];
+  seats: Seat[];
   round: number;
   seed: number;
-  first: 0 | 1;
+  /** Seat index that goes first this round. */
+  first: number;
   /** Winner playerId (or null for a draw) of each finished round. */
   results: (string | null)[];
   moves: MoveEnvelope[];
@@ -47,10 +48,18 @@ export function isNewer(incoming: GameSession, current: GameSession | null) {
 
 export const BEST_OF_OPTIONS = [1, 3, 5] as const;
 
-export function winsNeeded(bestOf: number) {
-  return Math.floor(bestOf / 2) + 1;
+export function tally(results: (string | null)[], seats: Seat[]) {
+  return seats.map((s) => results.filter((w) => w === s.playerId).length);
 }
 
-export function tally(results: (string | null)[], seats: [Seat, Seat]) {
-  return seats.map((s) => results.filter((w) => w === s.playerId).length) as [number, number];
+/** The match winner: someone nobody can catch any more, or the sole leader once all rounds are played. */
+export function champion(wins: number[], seats: Seat[], roundsLeft: number): Seat | null {
+  let best = -1, second = -1, at = -1;
+  wins.forEach((w, i) => {
+    if (w > best) { second = best; best = w; at = i; }
+    else if (w > second) second = w;
+  });
+  if (at < 0 || best <= 0) return null;
+  if (best > second + Math.max(0, roundsLeft)) return seats[at];
+  return null;
 }

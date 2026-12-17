@@ -1,4 +1,4 @@
-import type { GameDefinition } from "../types";
+import type { GameDefinition, Seats } from "../types";
 import { Board } from "./Board";
 import { applyMove, initState, outcomeOf, turnOfState, type Move, type State } from "./logic";
 
@@ -26,33 +26,36 @@ function Thumbnail({ size = 80 }: { size?: number }) {
   );
 }
 
-export const stackDuel: GameDefinition<State, Move> = {
+export const stackDuel: GameDefinition<State, Move, Seats> = {
   id: "stack-duel",
   name: "Stack Duel",
-  tagline: "Take turns stacking. Don't be the one who topples it.",
+  tagline: "Take turns stacking. Don't be the one who topples it. Or climb solo.",
   howTo: [
     "A crane swings the next block over the shared tower.",
     "On your turn, tap (or press Space) to drop it.",
     "Every block's load must balance on the block below it.",
-    "Miss the top or tip the tower and you lose.",
-    "The crane speeds up as the tower grows.",
+    "Turns go around the table. Miss the top or tip the tower and you lose.",
+    "With 3 or more players, whoever placed the last safe block wins.",
+    "Alone, it's a climb: see how high you can build before it falls.",
+    "It starts easy: wide blocks and a slow, short swing. As the tower grows, blocks shrink and the crane speeds up.",
   ],
   accent: "#FFA94D",
   minutes: "3 min",
+  players: { min: 1, max: 8 },
   settings: [
     {
       key: "speed", label: "Crane speed", default: "normal",
-      help: "It also speeds up as the tower grows.",
+      help: "Every speed starts slower and speeds up as the tower grows.",
       options: [{ value: "slow", label: "Slow" }, { value: "normal", label: "Normal" }, { value: "fast", label: "Fast" }],
     },
     {
       key: "blocks", label: "Blocks", default: "mixed",
-      help: "Even: every block the same width. Mixed: random widths.",
+      help: "Even: same width for everyone, shrinking steadily. Mixed: random widths that also shrink as you go.",
       options: [{ value: "even", label: "Even" }, { value: "mixed", label: "Mixed" }],
     },
     {
       key: "wind", label: "Wind", default: false,
-      help: "A new gust each turn nudges the balance point.",
+      help: "A new gust each turn nudges the balance point. Gusts start gentle and grow stronger.",
       options: [{ value: false, label: "Off" }, { value: true, label: "On" }],
     },
     {

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Sprite } from "@/components/Sprite";
-import { defaultSettings, GAMES, getGame, type AnyGame } from "@/games/registry";
+import { defaultSettings, GAMES, getGame, playerRange, type AnyGame } from "@/games/registry";
 import { BEST_OF_OPTIONS } from "@/games/session";
 import type { Seat, Settings } from "@/games/types";
 import type { PlayerPresence } from "@/lib/backend";
@@ -26,6 +26,11 @@ function savedSettings(game: AnyGame): { settings: Settings; bestOf: number } {
   return base;
 }
 
+function playersLabel(game: AnyGame) {
+  const { min, max } = playerRange(game);
+  return min === max ? `${min} players` : `${min}–${max} players`;
+}
+
 const toSeat = (p: PlayerPresence): Seat => ({ playerId: p.playerId, nickname: p.nickname, color: p.color, sprite: p.sprite });
 
 /** Host-only: browse the catalog, then set up a game and pick who plays. */
@@ -34,7 +39,7 @@ export function GamePicker({ players, myId, initialGame, onBrowse, onStart, onCl
   myId: string;
   initialGame?: string | null;
   onBrowse: (gameId: string | null) => void;
-  onStart: (gameId: string, settings: Settings, bestOf: number, seats: [Seat, Seat]) => void;
+  onStart: (gameId: string, settings: Settings, bestOf: number, seats: Seat[]) => void;
   onClose: () => void;
 }) {
   const [gameId, setGameId] = useState<string | null>(initialGame ?? null);
@@ -83,7 +88,7 @@ export function GamePicker({ players, myId, initialGame, onBrowse, onStart, onCl
                     <span className="font-display text-2xl font-bold">{g.name}</span>
                     <span className="text-ink-soft">{g.tagline}</span>
                     <span className="mt-1 flex gap-1.5 text-xs font-extrabold">
-                      <span className="rounded-full border-2 border-ink bg-paper px-2">2 players</span>
+                      <span className="rounded-full border-2 border-ink bg-paper px-2">{playersLabel(g)}</span>
                       <span className="rounded-full border-2 border-ink bg-paper px-2">{g.minutes}</span>
                     </span>
                   </span>
@@ -101,27 +106,31 @@ function GameSetup({ game, players, myId, onStart }: {
   game: AnyGame;
   players: PlayerPresence[];
   myId: string;
-  onStart: (gameId: string, settings: Settings, bestOf: number, seats: [Seat, Seat]) => void;
+  onStart: (gameId: string, settings: Settings, bestOf: number, seats: Seat[]) => void;
 }) {
   const [{ settings, bestOf }, setConfig] = useState(() => savedSettings(game));
-  // Default pair: me plus the next player to join, else the first two.
+  const { min, max } = playerRange(game);
+  const party = max > 2 || min < 2;
+  // Default: me plus the next players to join, as many as fit.
   const [picked, setPicked] = useState<string[]>(() => {
     const ids = players.map((p) => p.playerId);
-    if (ids.includes(myId)) return [myId, ...ids.filter((i) => i !== myId)].slice(0, 2);
-    return ids.slice(0, 2);
+    if (ids.includes(myId)) return [myId, ...ids.filter((i) => i !== myId)].slice(0, max);
+    return ids.slice(0, max);
   });
   const present = picked.filter((id) => players.some((p) => p.playerId === id));
+  const ok = present.length >= min && present.length <= max;
 
   function toggle(id: string) {
-    setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-2)));
+    setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-max)));
   }
   function update(next: { settings: Settings; bestOf: number }) {
     setConfig(next);
     try { localStorage.setItem(settingsKey(game.id), JSON.stringify(next)); } catch { /* ignore */ }
   }
   function start() {
-    const seats = present.map((id) => toSeat(players.find((p) => p.playerId === id)!)) as [Seat, Seat];
-    onStart(game.id, settings, bestOf, seats);
+    const seats = present.map((id) => toSeat(players.find((p) => p.playerId === id)!));
+    // A solo run is always a single game.
+    onStart(game.id, settings, seats.length === 1 ? 1 : bestOf, seats);
   }
 
   return (
@@ -140,10 +149,10 @@ function GameSetup({ game, players, myId, onStart }: {
 
       <section className="card flex flex-col gap-5 p-5">
         <div>
-          <h2 className="mb-1.5 font-display text-lg font-semibold">Who&apos;s playing? <span className="text-ink-soft">pick 2</span></h2>
-          {players.length < 2 ? (
+          <h2 className="mb-1.5 font-display text-lg font-semibold">Who&apos;s playing? <span className="text-ink-soft">{min === max ? `pick ${min}` : `pick ${min}–${max}`}</span></h2>
+          {players.length < min ? (
             <p className="rounded-xl border-[3px] border-dashed border-line p-3 text-ink-soft">
-              You need one more player. Share the lobby code to invite a friend.
+              You need {min - players.length === 1 ? "one more player" : `${min - players.length} more players`}. Share the lobby code to invite {min - players.length === 1 ? "a friend" : "friends"}.
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -166,7 +175,9 @@ function GameSetup({ game, players, myId, onStart }: {
               })}
             </div>
           )}
-          {players.length > 2 && <p className="mt-1.5 text-sm text-ink-soft">Everyone else watches live.</p>}
+          {players.length > present.length && present.length > 0 && (
+            <p className="mt-1.5 text-sm text-ink-soft">{party && players.length <= max ? "Tap a name to sit them out. " : ""}Anyone not picked watches live.</p>
+          )}
         </div>
 
         {game.settings.map((def) => (
@@ -179,15 +190,15 @@ function GameSetup({ game, players, myId, onStart }: {
             onChange={(v) => update({ bestOf, settings: { ...settings, [def.key]: v } })}
           />
         ))}
-        <Segmented
+        {present.length !== 1 && <Segmented
           label="Match length"
           options={BEST_OF_OPTIONS.map((n) => ({ value: n, label: n === 1 ? "One game" : `Best of ${n}` }))}
           value={bestOf}
           onChange={(v) => update({ settings, bestOf: Number(v) })}
-        />
+        />}
 
-        <button className="btn btn-primary w-full" disabled={present.length !== 2} onClick={start}>
-          Start {game.name}
+        <button className="btn btn-primary w-full" disabled={!ok} onClick={start}>
+          Start {game.name}{party && ok ? (present.length === 1 ? " · solo" : ` · ${present.length} players`) : ""}
         </button>
       </section>
     </div>
