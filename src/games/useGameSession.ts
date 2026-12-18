@@ -161,7 +161,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
 
   const score = useMemo(() => {
     if (!active) return null;
-    const results = outcome ? [...active.results, outcome.winner] : active.results;
+    const results = outcome ? [...active.results, outcome.winners ?? outcome.winner] : active.results;
     const wins = tally(results, active.seats);
     const roundsLeft = active.bestOf - results.length;
     const champ = champion(wins, active.seats, roundsLeft);
@@ -205,7 +205,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
       round: cur.round + 1,
       seed: randomSeed(),
       first: (cur.first + 1) % cur.seats.length,
-      results: [...cur.results, out.winner],
+      results: [...cur.results, out.winners ?? out.winner],
       moves: [],
     });
   }, [hostSend]);
