@@ -31,8 +31,11 @@ export type InitContext<T extends Seats = [Seat, Seat]> = {
   round: number;
 };
 
-/** `headline` replaces the default "X wins!" title, e.g. for solo results like "Height 12!". */
-export type Outcome = { winner: string | null; reason?: string; headline?: string };
+/**
+ * `headline` replaces the default "X wins!" title, e.g. for solo results like "Height 12!".
+ * `winners` lets a team win together (each member scores a round win); `winner` stays the star.
+ */
+export type Outcome = { winner: string | null; winners?: string[]; reason?: string; headline?: string };
 
 export type BoardProps<S, M, T extends Seats = [Seat, Seat]> = {
   state: S;
