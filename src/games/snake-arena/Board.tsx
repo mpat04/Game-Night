@@ -324,7 +324,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     if (!el) return;
     const showPad = playing && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640);
     const top = el.getBoundingClientRect().top + window.scrollY;
-    const below = showPad ? 200 : 56;
+    const below = showPad ? 248 : 56;
     const h = Math.max(180, window.innerHeight - top - below);
     const w = el.clientWidth - 6;
     setPad(showPad);
@@ -815,18 +815,18 @@ function DPad({ color, onPress, disabled }: { color: string; onPress: (d: Dir) =
       key={d}
       aria-label={label}
       disabled={disabled}
-      className="grid h-16 w-16 place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
+      className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
       style={{ gridArea: area, background: lighten(color, 0.6), boxShadow: "0 3px 0 var(--color-ink)", touchAction: "none" }}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); onPress(d); }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <svg width="24" height="24" viewBox="0 0 22 22" style={{ transform: `rotate(${rot}deg)` }}>
+      <svg width="28" height="28" viewBox="0 0 22 22" style={{ transform: `rotate(${rot}deg)` }}>
         <path d="M11 4L18 15H4Z" fill={INK} strokeLinejoin="round" stroke={INK} strokeWidth="2" />
       </svg>
     </button>
   );
   return (
-    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 4rem)" }}>
+    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 4.5rem)" }}>
       {btn(0, "Up", "u", 0)}
       {btn(3, "Left", "l", -90)}
       {btn(1, "Right", "r", 90)}
