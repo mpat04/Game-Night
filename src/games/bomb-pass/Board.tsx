@@ -35,7 +35,7 @@ const CSS = `
 .bp-quake { animation: bp-quake .5s ease-out; }
 @keyframes bp-jitter { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-1.5px,1px)} 50%{transform:translate(1.5px,-1px)} 75%{transform:translate(-1px,-1px)} }
 .bp-jitter { animation: bp-jitter .14s linear infinite; }
-@keyframes bp-hot { 0%,100%{box-shadow:0 4px 0 var(--color-ink), 0 0 0 0 rgba(242,95,122,0)} 50%{box-shadow:0 4px 0 var(--color-ink), 0 0 0 8px rgba(242,95,122,.45)} }
+@keyframes bp-hot { 0%,100%{box-shadow:0 5px 0 var(--color-ink), 0 0 0 0 rgba(242,95,122,0)} 50%{box-shadow:0 5px 0 var(--color-ink), 0 0 0 8px rgba(242,95,122,.45)} }
 .bp-hot { animation: bp-hot .5s ease-in-out infinite; }
 @keyframes bp-chip { 0%{transform:translateY(8px) scale(.8); opacity:0} 100%{transform:none; opacity:1} }
 .bp-chip { animation: bp-chip .3s cubic-bezier(.2,.9,.3,1.3) both; }

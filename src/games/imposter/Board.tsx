@@ -28,7 +28,7 @@ const CSS = `
 .ip-fade { animation: ip-fade .25s ease-out both; }
 @keyframes ip-bar { from{transform:scaleX(0)} to{transform:scaleX(1)} }
 .ip-bar { transform-origin: left; animation: ip-bar .4s ease-out both; }
-@keyframes ip-glow { 0%,100%{box-shadow:0 0 0 0 rgba(242,95,122,.0)} 50%{box-shadow:0 0 0 6px rgba(242,95,122,.35)} }
+@keyframes ip-glow { 0%,100%{box-shadow:0 5px 0 var(--color-ink), 0 0 0 0 rgba(242,95,122,0)} 50%{box-shadow:0 5px 0 var(--color-ink), 0 0 0 7px rgba(242,95,122,.35)} }
 .ip-glow { animation: ip-glow 1.2s ease-in-out infinite; }
 @keyframes ip-stamp { 0%{transform:scale(2.2) rotate(-14deg); opacity:0} 60%{transform:scale(.92) rotate(-6deg); opacity:1} 100%{transform:scale(1) rotate(-6deg)} }
 .ip-stamp { animation: ip-stamp .4s cubic-bezier(.2,.9,.3,1.2) both; }
@@ -245,7 +245,7 @@ function CluePanel({ state, seats, myId, speaker, online, onClue }: {
   };
 
   return (
-    <div className="card flex flex-col gap-2.5 p-4" style={{ background: tint(seat, mine ? 30 : 16) }}>
+    <div className={`card flex flex-col gap-2.5 p-4 ${mine ? "ip-glow" : ""}`} style={{ background: tint(seat, mine ? 30 : 16) }}>
       <div className="flex items-center justify-between gap-2 text-xs font-extrabold text-ink-soft">
         <span>Clue round {round} of {state.clueRounds}</span>
         <span>Turn {state.clues.length + 1} of {totalTurns(state)}</span>
@@ -294,7 +294,7 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
   const voted = Object.keys(state.votes).length;
   const missing = state.players.filter((p) => !(p in state.votes));
   return (
-    <div className="card flex flex-col gap-2.5 p-4" style={{ background: "color-mix(in srgb, #ffb238 16%, var(--color-paper))" }}>
+    <div className={`card flex flex-col gap-2.5 p-4 ${playing && !mine ? "ip-glow" : ""}`} style={{ background: "color-mix(in srgb, #ffb238 16%, var(--color-paper))" }}>
       <p className="font-display text-lg font-semibold">
         {playing ? (mine ? "Vote in. You can still change it." : "Who's the imposter? Talk it over, then vote.") : "Everyone is voting…"}
       </p>
