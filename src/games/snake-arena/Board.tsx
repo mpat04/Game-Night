@@ -6,7 +6,7 @@ import { PLAYER_COLORS, getColor, lighten } from "@/lib/colors";
 import { refereeOf } from "../shared/referee";
 import type { BoardProps, Seats } from "../types";
 import {
-  BOT_NAMES, DX, DY, SNAPSHOT_EVERY, configOf, decodeSim, encodeSim, finished, initSim, result, snakeIds, step,
+  BOT_COLOR_ORDER, BOT_NAMES, DX, DY, SNAPSHOT_EVERY, configOf, decodeSim, encodeSim, finished, initSim, result, snakeIds, step,
   type Cfg, type Dir, type Move, type Sim, type Snap, type State, type Turn,
 } from "./logic";
 
@@ -20,8 +20,6 @@ const INK = "#3d2c3e";
 type TurnSig = { k: "t"; q: [number, number][] };
 type Saved = { sim: Snap; seq: number };
 
-/** Bots take colors no seated player is using, in this order. */
-const BOT_COLOR_ORDER = ["tangerine", "lime", "periwinkle", "cocoa", "sunflower", "teal", "lavender", "bubblegum", "coral", "sky", "mint", "orchid"];
 
 /** Name, color and sprite info for every snake in sim order (seats, then bots). */
 type Who = { id: string; name: string; hex: string; bot: boolean; seat: Seats[number] | null };
