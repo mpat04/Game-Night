@@ -152,6 +152,18 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
     onContextMenu: (e: React.MouseEvent) => e.preventDefault(),
   };
 
+  // Laptop: hold Space anywhere (outside a text box or button) to peek.
+  useEffect(() => {
+    const busy = (t: EventTarget | null) => t instanceof HTMLElement && !!t.closest("input, textarea, button, select, [contenteditable]");
+    const down = (e: KeyboardEvent) => { if (e.code === "Space" && !busy(e.target)) { e.preventDefault(); setOpen(true); } };
+    const up = (e: KeyboardEvent) => { if (e.code === "Space") setOpen(false); };
+    const away = () => setOpen(false);
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", away);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", away); };
+  }, []);
+
   return (
     <button
       type="button"
@@ -183,7 +195,9 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
         <>
           <span className="text-4xl" aria-hidden>🤫</span>
           <span className="font-display text-xl font-bold">Hold to see your secret</span>
-          <span className="text-sm font-semibold text-ink-soft">Keep your screen hidden from the others</span>
+          <span className="text-sm font-semibold text-ink-soft">
+            Keep your screen hidden from the others<span className="hidden [@media(pointer:fine)]:inline"> · or hold Space</span>
+          </span>
         </>
       )}
       </span>

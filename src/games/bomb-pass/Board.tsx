@@ -370,7 +370,7 @@ function Ring({ state, seats, myId, holder, small, speed, sparks, online, boom, 
     return { x: 50 + Math.cos(a) * r, y: 50 + Math.sin(a) * r };
   };
   const hi = Math.max(0, seats.findIndex((s) => s.playerId === holder.playerId));
-  const bombAt = pos(hi, 23);
+  const bombAt = pos(hi, small ? 19 : 23);
   const living = alive(state).length;
 
   return (
@@ -418,7 +418,7 @@ function Ring({ state, seats, myId, holder, small, speed, sparks, online, boom, 
           }}
         >
           <div key={`${state.holder}-${state.bomb}`} style={{ animation: "bp-fly .5s ease-out" }}>
-            <BombIcon size={small ? 42 : 54} speed={speed} sparks={sparks} />
+            <BombIcon size={small ? 36 : 54} speed={speed} sparks={sparks} />
           </div>
         </div>
       )}
