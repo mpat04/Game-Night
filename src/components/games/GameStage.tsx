@@ -145,6 +145,7 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
   const [open, setOpen] = useState(false);
   const [arm, setArm] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
+  const armedAt = useRef(0);
 
   useEffect(() => {
     if (!open) return;
@@ -187,7 +188,9 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
                   armed ? "bg-berry text-white" : it.danger ? "text-berry-dark hover:bg-butter" : "hover:bg-butter"
                 }`}
                 onClick={() => {
-                  if (it.confirm && !armed) { setArm(it.label); return; }
+                  if (it.confirm && !armed) { setArm(it.label); armedAt.current = performance.now(); return; }
+                  // A double-tap shouldn't arm and confirm in one go.
+                  if (it.confirm && performance.now() - armedAt.current < 350) return;
                   setOpen(false);
                   setArm(null);
                   it.run();

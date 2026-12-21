@@ -51,12 +51,14 @@ export function useGameSession(code: string, lobby: LobbyLike) {
   const sendRef = useRef(lobby.actions.sendGame);
   const myIdRef = useRef(myId);
   const hostIdRef = useRef(lobby.lobby?.host_id ?? null);
+  const browsingRef = useRef<string | null>(null);
   const signalListeners = useRef(new Set<(from: string, data: unknown) => void>());
 
   useEffect(() => {
     sendRef.current = lobby.actions.sendGame;
     myIdRef.current = myId;
     hostIdRef.current = lobby.lobby?.host_id ?? null;
+    browsingRef.current = browsing;
   });
 
   const send = useCallback((msg: GameMsg) => { void sendRef.current(msg); }, []);
@@ -110,6 +112,9 @@ export function useGameSession(code: string, lobby: LobbyLike) {
           break;
         }
         case "sync-req":
+          // Someone just (re)joined: tell them if the host is busy setting up a game.
+          if (msg.from !== me() && hostIdRef.current === me() && browsingRef.current)
+            send({ kind: "browsing", from: me(), gameId: browsingRef.current });
           if (cur && msg.from !== me() && !jitter) {
             // Everyone who knows the match answers; a little jitter spreads them out.
             jitter = setTimeout(() => {
