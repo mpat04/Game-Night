@@ -396,7 +396,7 @@ export function outcome(s: State): Outcome | null {
   if (s.phase !== "over" || s.winner === null) return null;
   const id = s.players[s.winner];
   const reason = live(s).length === 1 ? "Everyone else left." : "First to play their last card.";
-  if (isBot(id)) return { winner: null, reason, headline: `${botSeat(id, []).nickname.replace(" (bot)", "")} the bot wins!` };
+  if (isBot(id)) return { winner: id, reason, headline: `${botSeat(id, []).nickname.replace(" (bot)", "")} the bot wins!` };
   return { winner: id, reason };
 }
 

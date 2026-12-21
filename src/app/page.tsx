@@ -38,7 +38,7 @@ export default function Home() {
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-5xl flex-col items-center justify-center px-5 py-10">
+    <div className="mx-auto flex min-h-dvh max-w-5xl flex-col items-center justify-center px-5 py-10">
       <div className="mb-6 flex flex-wrap justify-center gap-1 sm:gap-2" aria-hidden>
         {SPRITE_IDS.map((id, i) => (
           <div key={id} className="pop-in wiggle" style={{ animationDelay: `${i * 60}ms` }}>
@@ -97,6 +97,6 @@ export default function Home() {
       </div>
 
       {error && <p className="mt-6 font-semibold text-berry-dark">{error}</p>}
-    </main>
+    </div>
   );
 }

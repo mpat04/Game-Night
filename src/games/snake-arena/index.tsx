@@ -1,6 +1,6 @@
 import type { BoardProps, GameDefinition, Seats } from "../types";
 import { Board as ArenaBoard } from "./Board";
-import { apply, init, outcome, type Move, type State } from "./logic";
+import { apply, botSeatsOf, init, outcome, type Move, type State } from "./logic";
 
 // A fresh board per round, so the simulation and clocks start over.
 function Board(props: BoardProps<State, Move, Seats>) {
@@ -86,6 +86,7 @@ export const snakeArena: GameDefinition<State, Move, Seats> = {
   init,
   apply,
   outcome,
+  extraSeats: botSeatsOf,
   turnOf: () => null,
   Board,
   Thumbnail,

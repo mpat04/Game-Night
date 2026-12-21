@@ -100,7 +100,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   }
 
   return (
-    <main className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 pb-32 pt-3 sm:gap-5 sm:pb-10 sm:pt-6">
+    <div className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 pb-32 pt-3 sm:gap-5 sm:pb-10 sm:pt-6">
       <header className="flex items-center justify-between gap-3">
         <span className="font-display text-xl font-bold">
           Game <span className="text-berry">Night</span>
@@ -175,7 +175,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
 
       {picker}
       {toastLayer}
-    </main>
+    </div>
   );
 }
 

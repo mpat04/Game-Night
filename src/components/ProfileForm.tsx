@@ -49,7 +49,7 @@ export function ProfileForm({ code, players, isHost, conflict, busy, onSubmit }:
   const canSubmit = name.length > 0 && !nameTaken && !busy;
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 py-6 sm:py-10">
+    <div className="mx-auto flex min-h-dvh max-w-3xl flex-col px-4 py-6 sm:py-10">
       <header className="mb-5 text-center">
         <p className="font-display text-ink-soft">
           Lobby <span className="font-semibold tracking-widest text-ink">{formatCode(code)}</span>
@@ -163,6 +163,6 @@ export function ProfileForm({ code, players, isHost, conflict, busy, onSubmit }:
           ))}
         </div>
       )}
-    </main>
+    </div>
   );
 }

@@ -14,7 +14,7 @@ const SIGNAL_MS = 100;
 const FOG_R = 3.2;
 
 type Pos = { x: number; y: number };
-type Saved = { goAt: number; pos: Pos; seen: number[] };
+type Saved = { goAt: number; pos: Pos; seen: number[]; trail?: number[] };
 type Peer = { x: number; y: number; ms: number; movedAt: number };
 type Sig = { mm: 1; x: number; y: number; ms: number };
 
@@ -46,6 +46,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     const s = playing ? load(storeKey) : null;
     return s ?? { goAt: Date.now() + COUNTDOWN_MS, pos: { x: state.start % size, y: Math.floor(state.start / size) }, seen: [state.start] };
   });
+  // The route you're on: walking back over it rolls it up, like a ball of string.
+  const [trail, setTrail] = useState<number[]>(() => saved.trail ?? [saved.pos.y * size + saved.pos.x]);
   const goAt = saved.goAt;
   const [pos, setPos] = useState<Pos>(saved.pos);
   const posRef = useRef(pos);
@@ -64,8 +66,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
 
   useEffect(() => {
     if (!playing) return;
-    try { sessionStorage.setItem(storeKey, JSON.stringify({ goAt, pos, seen: [...seen] })); } catch { /* full */ }
-  }, [playing, storeKey, goAt, pos, seen]);
+    try { sessionStorage.setItem(storeKey, JSON.stringify({ goAt, pos, seen: [...seen], trail })); } catch { /* full */ }
+  }, [playing, storeKey, goAt, pos, seen, trail]);
 
   // ---- peers' positions (ephemeral signals) --------------------------------
   const [peers, setPeers] = useState<Record<string, Peer>>({});
@@ -165,6 +167,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     posRef.current = np;
     const ni = np.y * size + np.x;
     setSeen((v) => (v.has(ni) ? v : new Set(v).add(ni)));
+    setTrail((t) => {
+      if (t[t.length - 1] === ni) return t;
+      const back = t.lastIndexOf(ni);
+      return back >= 0 ? t.slice(0, back + 1) : [...t, ni];
+    });
     setPos(np);
     lastStep.current = performance.now();
   }, [size]);
@@ -375,6 +382,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const ex = exit % size, ey = Math.floor(exit / size);
   const sx = state.start % size, sy = Math.floor(state.start / size);
 
+  const myHex = me ? getColor(me.color).hex : "#f25f7a";
+
   // Who is drawn where.
   type Token = { seat: (typeof seats)[number]; x: number; y: number; ghost: boolean };
   const tokens: Token[] = [];
@@ -461,10 +470,9 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     );
   }
 
-  const myHex = me ? getColor(me.color).hex : "#f25f7a";
-
   return (
     <div className="flex flex-col items-center gap-2 select-none">
+      <style>{MM_CSS}</style>
       <div className="card flex min-h-11 w-full max-w-[720px] items-center justify-center px-3 py-1.5 text-center font-display font-semibold">
         {status}
       </div>
@@ -485,7 +493,24 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
             <rect x={pad + ex * cell + 1} y={pad + ey * cell + 1} width={cell - 2} height={cell - 2} rx={cell * 0.2} fill="#ffe8a3" />
             <path d={wallPath} stroke="#3d2c3e" strokeWidth={wall} strokeLinecap="round" fill="none" />
             {fogRects}
-            <ExitFlag x={pad + ex * cell} y={pad + ey * cell} cell={cell} />
+            {playing && trail.length > 1 && (
+              <polyline
+                points={trail.map((i) => `${pad + (i % size + 0.5) * cell},${pad + (Math.floor(i / size) + 0.5) * cell}`).join(" ")}
+                fill="none" stroke={lighten(myHex, 0.25)} strokeWidth={Math.max(3, cell * 0.26)} strokeLinecap="round" strokeLinejoin="round" opacity={0.75}
+              />
+            )}
+            <ExitFlag x={pad + ex * cell} y={pad + ey * cell} cell={cell} waving={myIdx === exit && playing} />
+            {myIdx === exit && playing && started && (
+              <g className="mm-burst" style={{ transformOrigin: `${pad + (ex + 0.5) * cell}px ${pad + (ey + 0.5) * cell}px` }} pointerEvents="none">
+                {Array.from({ length: 10 }, (_, k) => {
+                  const a = (k / 10) * Math.PI * 2;
+                  const r = cell * 1.6;
+                  return <circle key={k} cx={pad + (ex + 0.5) * cell + Math.cos(a) * r} cy={pad + (ey + 0.5) * cell + Math.sin(a) * r} r={Math.max(2, cell * 0.14)}
+                    fill={["#f25f7a", "#FCC419", "#38D9A9", "#4DABF7", "#B197FC"][k % 5]} stroke="#3d2c3e" strokeWidth={1} />;
+                })}
+                <circle cx={pad + (ex + 0.5) * cell} cy={pad + (ey + 0.5) * cell} r={cell * 1.1} fill="none" stroke={myHex} strokeWidth={Math.max(2, cell * 0.12)} />
+              </g>
+            )}
             {tokens.map((t) => {
               const s = Math.round(cell * (t.ghost ? 0.78 : 0.92));
               const off = (cell - s) / 2;
@@ -493,7 +518,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
               return (
                 <g key={t.seat.playerId} style={{ transform: `translate(${pad + t.x * cell + off}px, ${pad + t.y * cell + off}px)`, transition: "transform 95ms linear" }} opacity={t.ghost ? 0.7 : 1}>
                   {!t.ghost && playing && <circle cx={s / 2} cy={s / 2} r={s * (tracing ? 0.72 : 0.56)} fill={lighten(hex, tracing ? 0.35 : 0.55)} style={{ transition: "r 120ms" }} />}
-                  <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} />
+                  {t.ghost || !playing ? <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} /> : (
+                    <g key={(t.x + t.y) % 2} className="mm-hop" style={{ transformOrigin: `${s / 2}px ${s}px` }}>
+                      <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} />
+                    </g>
+                  )}
                 </g>
               );
             })}
@@ -531,12 +560,22 @@ function clock(ms: number, ceil: boolean) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function ExitFlag({ x, y, cell }: { x: number; y: number; cell: number }) {
+const MM_CSS = `
+@keyframes mm-hop { 0% { transform: scale(1.12, 0.86); } 55% { transform: scale(0.94, 1.08); } 100% { transform: none; } }
+.mm-hop { animation: mm-hop 140ms ease-out; }
+@keyframes mm-burst { 0% { transform: scale(0.2); opacity: 1; } 70% { opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
+.mm-burst { animation: mm-burst 900ms cubic-bezier(.2,.7,.3,1) forwards; }
+@keyframes mm-wave { 0%, 100% { transform: skewY(0) scaleX(1); } 50% { transform: skewY(-12deg) scaleX(0.85); } }
+.mm-wave { animation: mm-wave 450ms ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .mm-hop, .mm-burst, .mm-wave { animation: none; } .mm-burst { opacity: 0; } }
+`;
+
+function ExitFlag({ x, y, cell, waving }: { x: number; y: number; cell: number; waving?: boolean }) {
   const u = cell / 12;
   return (
     <g transform={`translate(${x} ${y})`} pointerEvents="none">
       <path d={`M${4 * u} ${10 * u}V${2 * u}`} stroke="#3d2c3e" strokeWidth={Math.max(1.2, u * 1.1)} strokeLinecap="round" />
-      <path d={`M${4 * u} ${2.2 * u}L${9.5 * u} ${3.9 * u}L${4 * u} ${5.8 * u}Z`} fill="#f25f7a" stroke="#3d2c3e" strokeWidth={Math.max(0.8, u * 0.6)} strokeLinejoin="round" />
+      <path className={waving ? "mm-wave" : undefined} style={{ transformOrigin: `${4 * u}px ${4 * u}px` }} d={`M${4 * u} ${2.2 * u}L${9.5 * u} ${3.9 * u}L${4 * u} ${5.8 * u}Z`} fill="#f25f7a" stroke="#3d2c3e" strokeWidth={Math.max(0.8, u * 0.6)} strokeLinejoin="round" />
     </g>
   );
 }

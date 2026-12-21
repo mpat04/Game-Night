@@ -31,6 +31,7 @@ export type Ev =
   | { k: "give"; by: number; to: number; from?: number; slot?: number }
   | { k: "cambio"; by: number; auto?: boolean }
   | { k: "drop"; seat: number }
+  | { k: "redeal"; seat: number }
   | { k: "reshuffle" }
   | { k: "final"; why: "cambio" | "deck" | "alone" };
 
@@ -47,6 +48,8 @@ export type State = {
   players: string[];
   /** Seat whose device holds the shuffled deck. */
   dealer: number;
+  /** Bumped when someone deals afresh because the dealer's device left (card ids start over). */
+  deal: number;
   rules: Rules;
   deckSize: number;
   nextId: number;
@@ -85,6 +88,8 @@ export type Move =
   | { t: "key"; pub: string }
   | { t: "ready" }
   | { t: "drop"; seat: number }
+  /** The dealer's device is gone: deal a fresh round without them, from my device. */
+  | { t: "takeover"; from: number }
   | { t: "cambio" }
   | { t: "draw" }
   | { t: "take" }
@@ -122,15 +127,12 @@ export function init(ctx: InitContext<Seat[]>): State {
   const n = players.length;
   const rules = rulesOf(ctx.settings);
   const deckSize = fullDeck(rules.jokers).length;
-  // Ids are positions in the dealer's secret shuffle. Deal from the top (the end).
-  const draw = Array.from({ length: deckSize }, (_, i) => i);
-  const hands: Slot[][] = players.map(() => []);
-  for (let c = 0; c < HAND; c++) for (let p = 0; p < n; p++) hands[p].push(draw.pop()!);
-  const grants: Record<string, number[]> = {};
-  players.forEach((id, p) => { grants[id] = [hands[p][2]!, hands[p][3]!]; });
+  const out = players.map(() => false);
+  const { draw, hands, grants } = dealHands(players, out, deckSize);
   return {
     players,
     dealer: 0,
+    deal: 0,
     rules,
     deckSize,
     nextId: deckSize,
@@ -140,7 +142,7 @@ export function init(ctx: InitContext<Seat[]>): State {
     hands,
     keys: {},
     ready: players.map(isBot),
-    out: players.map(() => false),
+    out,
     phase: "setup",
     turn: ctx.first % n,
     step: "start",
@@ -157,6 +159,16 @@ export function init(ctx: InitContext<Seat[]>): State {
     log: [],
     n: 0,
   };
+}
+
+/** Four cards each to everyone still in. Ids are positions in the dealer's secret shuffle; deal from the top (the end). */
+function dealHands(players: string[], out: boolean[], deckSize: number) {
+  const draw = Array.from({ length: deckSize }, (_, i) => i);
+  const hands: Slot[][] = players.map(() => []);
+  for (let c = 0; c < HAND; c++) for (let p = 0; p < players.length; p++) if (!out[p]) hands[p].push(draw.pop()!);
+  const grants: Record<string, number[]> = {};
+  players.forEach((id, p) => { if (!out[p]) grants[id] = [hands[p][2]!, hands[p][3]!]; });
+  return { draw, hands, grants };
 }
 
 // ---- helpers -----------------------------------------------------------------
@@ -362,6 +374,27 @@ export function apply(prev: State, move: Move, by: string): State | null {
       } else if (live(s).length < 2 && !s.pending) startFinal(s, "alone");
       return s;
     }
+    case "takeover": {
+      // Only a seated human who is still in, and only while the dealer is the one missing.
+      if (s.phase === "over" || move.from !== s.dealer || me === s.dealer || s.out[me] || isBot(by)) return null;
+      s.out[s.dealer] = true;
+      log(s, { k: "drop", seat: s.dealer });
+      // Nobody else at the table: the round ends with me as the last one standing.
+      if (live(s).length < 2) {
+        Object.assign(s, { phase: "over", pending: null, give: null, grants: {}, drawn: null, drawnFrom: null, power: null, finalWhy: "alone" } satisfies Partial<State>);
+        return s;
+      }
+      // The old deck left with the dealer: shuffle a fresh one here and deal again.
+      const { draw, hands, grants } = dealHands(s.players, s.out, s.deckSize);
+      Object.assign(s, {
+        dealer: me, deal: s.deal + 1, nextId: s.deckSize, draw, discard: [], faces: {}, reshuffles: [], hands, grants,
+        ready: s.players.map(isBot), phase: "setup", step: "start", drawn: null, drawnFrom: null, power: null,
+        pending: null, give: null, caller: null, finalQueue: null, finalWhy: null,
+      } satisfies Partial<State>);
+      if (s.out[s.turn]) s.turn = nextSeat(s, s.turn) ?? me;
+      log(s, { k: "redeal", seat: me });
+      return s;
+    }
     case "cambio": {
       if (!myTurn || s.step !== "start" || busy || s.caller !== null) return null;
       callCambio(s, me, false);
@@ -554,6 +587,11 @@ export function outcome(s: State): Outcome | null {
   if (s.phase !== "over") return null;
   const rows = standings(s);
   if (!rows.length) return { winner: null, reason: "Everyone left." };
+  // Last one at the table after the dealer left (their hands were never counted).
+  if (rows.length === 1 && s.finalWhy === "alone" && !s.pending && Object.keys(s.faces).length === 0) {
+    const id = s.players[rows[0].seat];
+    return { winner: id, reason: "Everyone else left." };
+  }
   const best = rows[0].total;
   let tied = rows.filter((r) => r.total === best);
   // Ties go against whoever called Cambio.
@@ -569,8 +607,8 @@ export function outcome(s: State): Outcome | null {
     s.caller === null ? (s.finalWhy === "deck" ? " The deck ran out." : "") : s.caller === w.seat ? " Called Cambio and made it." : " The Cambio call fell short.";
   const id = s.players[w.seat];
   const reason = `Lowest hand: ${pts(w.total)}.${callerNote}`;
-  // The match layer only knows human seats, so a bot's win counts as nobody's.
-  if (isBot(id)) return { winner: null, reason, headline: `${botSeat(id, []).nickname.replace(" (bot)", "")} the bot wins!` };
+  // Bots are listed in `extraSeats`, so their wins count in a match.
+  if (isBot(id)) return { winner: id, reason, headline: `${botSeat(id, []).nickname.replace(" (bot)", "")} the bot wins!` };
   return { winner: id, reason };
 }
 

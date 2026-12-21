@@ -1,5 +1,6 @@
 import { makeRng } from "../rng";
-import type { InitContext, Outcome, Seats, Settings } from "../types";
+import { SPRITE_IDS } from "@/lib/sprites";
+import type { InitContext, Outcome, Seat, Seats, Settings } from "../types";
 
 // ---------------------------------------------------------------------------
 // The round record (stored moves). The live game runs in the simulation below;
@@ -31,6 +32,16 @@ export const BOT_NAMES = ["Bot Pip", "Bot Mo", "Bot Tess"];
 export const botId = (k: number) => `bot:${k}`;
 export const isBotId = (id: string | null): id is string => !!id && id.startsWith("bot:");
 export const botName = (id: string) => BOT_NAMES[Number(id.slice(4))] ?? "Bot";
+
+/** Bot seats for `GameDefinition.extraSeats`, so a bot's round win counts in a best-of match. */
+export function botSeatsOf(state: State, seats: Seat[]): Seat[] {
+  const used = new Set(seats.map((s) => s.color));
+  const free = BOT_COLOR_ORDER.filter((c) => !used.has(c));
+  return Array.from({ length: state.bots }, (_, k) => ({ playerId: botId(k), nickname: BOT_NAMES[k], color: free[k] ?? "cocoa", sprite: SPRITE_IDS[k % SPRITE_IDS.length] }));
+}
+
+/** Bots take colors no seated player is using, in this order. */
+export const BOT_COLOR_ORDER = ["tangerine", "lime", "periwinkle", "cocoa", "sunflower", "teal", "lavender", "bubblegum", "coral", "sky", "mint", "orchid"];
 
 /** How many bots join: the host's pick, capped so there are never more than 8 snakes. */
 export function botsOf(settings: Settings, seats: number) {
@@ -80,7 +91,7 @@ export function outcome(state: State): Outcome | null {
     // Solo: grow as long as you can.
     return { winner: e.why === "time" ? state.players[0] : null, headline: `Length ${e.lengths[0]}!`, reason: e.reason };
   }
-  if (isBotId(e.winner)) return { winner: null, headline: `${botName(e.winner)} wins!`, reason: e.reason };
+  if (isBotId(e.winner)) return { winner: e.winner, headline: `${botName(e.winner)} wins!`, reason: e.reason };
   if (solo && e.winner === state.players[0]) return { winner: e.winner, headline: "You outlasted the bots!", reason: e.reason };
   return { winner: e.winner, reason: e.reason };
 }

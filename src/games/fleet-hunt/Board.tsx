@@ -29,7 +29,11 @@ const CSS = `
 @keyframes fh-drop{0%{transform:translateY(-120%) scale(.6);opacity:0}30%{opacity:1}100%{transform:translateY(0) scale(1);opacity:1}}
 .fh-banner{animation:fh-banner 2.8s ease-out both;pointer-events:none}
 @keyframes fh-banner{0%{transform:translate(-50%,-50%) scale(.3) rotate(-10deg);opacity:0}12%{transform:translate(-50%,-50%) scale(1.15) rotate(3deg);opacity:1}22%{transform:translate(-50%,-50%) scale(1) rotate(-2deg)}82%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-2deg)}100%{opacity:0;transform:translate(-50%,-62%) scale(.96) rotate(-2deg)}}
-@media (prefers-reduced-motion: reduce){.fh-pop,.fh-splash,.fh-sink,.fh-bob,.fh-ring,.fh-aim,.fh-drop{animation:none}.fh-banner{animation-duration:2.8s;animation-timing-function:steps(1,end)}}
+.fh-flash{animation:fh-flash .65s ease-out both}
+@keyframes fh-flash{0%{transform:scale(.25);opacity:1}60%{opacity:.85}100%{transform:scale(1.15);opacity:0}}
+.fh-ripple{animation:fh-ripple .9s ease-out both}
+@keyframes fh-ripple{0%{transform:scale(.2);opacity:.95}100%{transform:scale(1);opacity:0}}
+@media (prefers-reduced-motion: reduce){.fh-pop,.fh-splash,.fh-sink,.fh-bob,.fh-ring,.fh-aim,.fh-drop,.fh-flash,.fh-ripple{animation:none}.fh-flash,.fh-ripple{display:none}.fh-banner{animation-duration:2.8s;animation-timing-function:steps(1,end)}}
 `;
 
 const hexOf = (color: string) => getColor(color).hex;
@@ -47,12 +51,14 @@ function shipFromCells(cells: Cell[]): Ship {
 type ShipDraw = { key: string; ship: Ship; color: string; tone?: "afloat" | "sunk" | "ghost" | "bad"; className?: string; selected?: boolean; lifted?: boolean };
 
 function Grid({ size, ships = [], shots = [], shotColor = "#FF7A6B", pings = [], pingColor = "#FF7A6B", labels = false, aim, pending,
-  preview, onCell, onHover, canTarget, boardRef, boardHandlers, boardStyle, label, compact = false, gridRef }: {
+  preview, onCell, onHover, canTarget, boardRef, boardHandlers, boardStyle, label, compact = false, gridRef, fx }: {
   size: number; ships?: ShipDraw[]; shots?: Shot[]; shotColor?: string; pings?: Ping[]; pingColor?: string; labels?: boolean;
   aim?: Cell | null; pending?: Pending | null; preview?: { x: number; y: number; kind: "fire" | "sonar" } | null;
   onCell?: (x: number, y: number, pointerType: string) => void; onHover?: (c: Cell | null) => void; canTarget?: (x: number, y: number) => boolean;
   boardRef?: Ref<HTMLDivElement>; boardHandlers?: Record<string, (e: RPointerEvent<HTMLDivElement>) => void>; boardStyle?: CSSProperties;
   label: string; compact?: boolean; gridRef?: Ref<HTMLDivElement>;
+  /** One-off effect for the shot that just landed: a fiery flash on a hit, ripples on a miss. */
+  fx?: { key: string; x: number; y: number; hit: boolean; color: string } | null;
 }) {
   const pct = (n: number) => `${(n / size) * 100}%`;
   const lastPointer = useRef("mouse");
@@ -129,6 +135,19 @@ function Grid({ size, ships = [], shots = [], shotColor = "#FF7A6B", pings = [],
             </div>
           </div>
         ))}
+        {fx && (
+          <div key={fx.key} className="pointer-events-none" style={{ ...box(fx.x - 1, fx.y - 1, 3, 3), zIndex: 3 }}>
+            {fx.hit ? (
+              <div className="fh-flash absolute inset-0 rounded-full"
+                style={{ background: `radial-gradient(circle, #fff7d6 0 18%, #ffd43b 30%, ${fx.color} 52%, transparent 70%)` }} />
+            ) : (
+              <>
+                <div className="fh-ripple absolute inset-[8%] rounded-full border-[3px] border-white" />
+                <div className="fh-ripple absolute inset-[8%] rounded-full border-2 border-white/80" style={{ animationDelay: ".22s" }} />
+              </>
+            )}
+          </div>
+        )}
         {pings.map((p) => (
           <div key={`p${p.x},${p.y}`} className="pointer-events-none" style={{ ...box(p.x - 1, p.y - 1, 3, 3), zIndex: 3 }}>
             <div className="absolute inset-[3%] rounded-lg border-2 border-dashed" style={{ borderColor: pingColor, background: `${pingColor}14` }} />
@@ -246,9 +265,11 @@ function Placement({ size, fleet, ships, setShips, color, onReady, oppName, oppR
       const idx = ships.findIndex((s) => shipCells(s).some(([x, y]) => x === cx && y === cy));
       if (idx < 0) {
         if (selected !== null) {
-          const cand = { ...ships[selected], x: cx, y: cy };
+          // Keep the ship on the grid: tapping near an edge slides it in instead of refusing.
+          const sel = ships[selected];
+          const cand = { ...sel, x: Math.min(cx, size - (sel.dir === "h" ? sel.len : 1)), y: Math.min(cy, size - (sel.dir === "v" ? sel.len : 1)) };
           if (shipFits(size, ships, selected, cand)) { setShips(ships.map((s, j) => (j === selected ? cand : s))); setNote(null); }
-          else setNote("That spot is taken or off the grid.");
+          else setNote("Another ship is in the way there.");
         }
         return;
       }
@@ -279,6 +300,27 @@ function Placement({ size, fleet, ships, setShips, color, onReady, oppName, oppR
     onPointerCancel: () => setDrag(null),
   };
 
+  // Laptop shortcuts: arrows nudge the selected ship, R turns it.
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    keyRef.current = (e: KeyboardEvent) => {
+      if (selected === null || drag || e.metaKey || e.ctrlKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (e.key === "r" || e.key === "R") { e.preventDefault(); rotate(selected); return; }
+      const d = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[e.key];
+      if (!d) return;
+      e.preventDefault();
+      const cand = { ...ships[selected], x: ships[selected].x + d[0], y: ships[selected].y + d[1] };
+      if (shipFits(size, ships, selected, cand)) { setShips(ships.map((s, j) => (j === selected ? cand : s))); setNote(null); }
+    };
+  });
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => keyRef.current(e);
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
+
   const draws: ShipDraw[] = ships.map((s, i) => {
     if (drag && drag.idx === i) {
       const ok = shipFits(size, ships, i, drag.cand);
@@ -297,27 +339,29 @@ function Placement({ size, fleet, ships, setShips, color, onReady, oppName, oppR
         <Grid size={size} labels ships={draws} label="Your fleet placement" boardRef={boardRef} boardHandlers={handlers}
           boardStyle={{ touchAction: "none", cursor: drag ? "grabbing" : "grab" }} />
       </div>
-      <div className="card flex w-full max-w-[520px] flex-col gap-3 p-4 md:w-72">
+      <div className="card flex w-full max-w-[520px] flex-col gap-2.5 p-3 md:w-72 md:gap-3 md:p-4">
         <p className="text-sm font-semibold leading-snug text-ink-soft">
-          Drag a ship to move it. Tap a ship, then tap it again (or press Turn) to rotate. Happy with it? Hit Ready.
+          <span className="md:hidden">Drag a ship to move it, or pick one and tap where it goes. Tap it again to turn it.</span>
+          <span className="hidden md:inline">Drag a ship to move it. Click a ship, then click it again (or press Turn) to rotate. Keys: arrows move, R turns.</span>
         </p>
-        <ul className="flex flex-col gap-1">
+        <ul className="flex flex-wrap gap-1 md:flex-col md:flex-nowrap">
           {fleet.map((len, i) => (
-            <li key={i}>
-              <button type="button" onClick={() => setSelected(i)}
-                className={`flex w-full items-center gap-2 rounded-lg border-2 px-2 py-1 text-left text-sm font-bold ${selected === i ? "border-ink bg-butter" : "border-transparent hover:bg-cream"}`}>
+            <li key={i} className="md:w-full">
+              <button type="button" onClick={() => setSelected(i)} aria-pressed={selected === i}
+                className={`flex min-h-10 w-full items-center gap-2 rounded-lg border-2 px-2 py-1 text-left text-sm font-bold transition-colors ${selected === i ? "border-ink bg-butter" : "border-line hover:bg-cream md:border-transparent"}`}>
                 <span className="inline-block shrink-0" style={{ width: len * 11, height: 12 }}><ShipArt len={len} dir="h" color={color} /></span>
-                {shipName(size, i)} <span className="text-ink-soft">· {len}</span>
+                {shipName(size, i)} <span className="hidden text-ink-soft md:inline">· {len}</span>
               </button>
             </li>
           ))}
         </ul>
         {note && <p className="rounded-lg bg-butter px-2 py-1 text-sm font-bold" role="status">{note}</p>}
-        <div className="grid grid-cols-2 gap-2">
+        {/* On phones the grid fills the screen, so keep the buttons pinned within thumb reach. */}
+        <div className="sticky bottom-2 z-10 -mx-1 grid grid-cols-[1fr_1fr_1.4fr] gap-2 rounded-2xl bg-paper p-1 md:static md:mx-0 md:grid-cols-2 md:p-0">
           <button className="btn btn-secondary btn-small" disabled={selected === null} onClick={() => selected !== null && rotate(selected)}>Turn</button>
           <button className="btn btn-secondary btn-small" onClick={() => { setShips(randomLayout(size, fleet, Math.random)); setNote(null); }}>Shuffle</button>
+          <button className="btn btn-primary btn-small md:col-span-2 md:py-3 md:text-lg" onClick={onReady}>Ready!</button>
         </div>
-        <button className="btn btn-primary" onClick={onReady}>Ready!</button>
         <p className="text-center text-xs font-bold text-ink-soft">{oppReady ? `${oppName} is ready and waiting.` : `${oppName} is still placing.`}</p>
       </div>
     </div>
@@ -441,6 +485,10 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
     key: `sunk${k.idx}`, ship: shipFromCells(k.cells), color: hex[s], tone: "sunk",
     className: last?.kind === "shot" && last.sunkIdx === k.idx && last.by !== s && last.n !== mountN ? "fh-sink" : "",
   }));
+  const fxFor = (s: Seat) =>
+    last?.kind === "shot" && last.by !== s && last.n !== mountN
+      ? { key: `fx${last.n}`, x: last.x, y: last.y, hit: last.hit, color: hex[last.by] }
+      : null;
   const revealDraws = (s: Seat): ShipDraw[] => {
     const r = outcome ? reveals[s] : null;
     if (!r) return [];
@@ -560,7 +608,7 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
                   <span className="text-xs font-bold text-ink-soft">{state.sonarLeft[shooter] > 0 ? `${seats[shooter].nickname}: ${state.sonarLeft[shooter]} sonar` : ""}</span>
                 </div>
                 <Grid size={size} labels label={`${seats[s].nickname}'s waters`} gridRef={gridRefs[s]}
-                  ships={[...revealDraws(s), ...sunkDraws(s)]} shots={waters[s].shots} shotColor={hex[shooter]}
+                  ships={[...revealDraws(s), ...sunkDraws(s)]} shots={waters[s].shots} shotColor={hex[shooter]} fx={fxFor(s)}
                   pings={waters[s].pings} pingColor={hex[shooter]} pending={pending && pending.by === shooter ? pending : null} />
                 <div className="mt-2"><FleetList title="Fleet" size={size} fleet={fleet} waters={waters[s]} /></div>
               </div>
@@ -614,7 +662,7 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
             {battle && state.sonarLeft[me] + waters[o].pings.length > 0 && modeToggle}
           </div>
           <Grid size={size} labels label={`${seats[o].nickname}'s waters`} gridRef={gridRefs[o]}
-            ships={[...revealDraws(o), ...sunkDraws(o)]} shots={waters[o].shots} shotColor={hex[me]}
+            ships={[...revealDraws(o), ...sunkDraws(o)]} shots={waters[o].shots} shotColor={hex[me]} fx={fxFor(o)}
             pings={waters[o].pings} pingColor={hex[me]} onCell={onTarget} onHover={setHover} canTarget={canTarget}
             preview={preview} aim={liveAim ? [liveAim.x, liveAim.y] : null} pending={pending && pending.by === me ? pending : null} />
           <div className="mt-2 flex min-h-9 items-center justify-center gap-2 text-center text-sm font-bold text-ink-soft">
@@ -631,7 +679,7 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
           <div className="card w-[46%] shrink-0 p-2 md:w-full md:p-3">
             <h3 className="mb-1.5 font-display text-sm font-semibold md:text-base">Your fleet</h3>
             <Grid size={size} compact label="Your fleet" gridRef={gridRefs[me]} ships={myDraws}
-              shots={waters[me].shots} shotColor={hex[o]} pings={waters[me].pings} pingColor={hex[o]}
+              shots={waters[me].shots} shotColor={hex[o]} fx={fxFor(me)} pings={waters[me].pings} pingColor={hex[o]}
               pending={pending && pending.by === o ? pending : null} />
           </div>
           <div className="card flex min-w-0 flex-1 flex-col gap-3 p-2.5 md:p-3">

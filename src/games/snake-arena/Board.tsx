@@ -6,20 +6,20 @@ import { PLAYER_COLORS, getColor, lighten } from "@/lib/colors";
 import { refereeOf } from "../shared/referee";
 import type { BoardProps, Seats } from "../types";
 import {
-  BOT_NAMES, SNAPSHOT_EVERY, configOf, decodeSim, encodeSim, finished, initSim, result, snakeIds, step,
+  BOT_COLOR_ORDER, BOT_NAMES, DX, DY, SNAPSHOT_EVERY, configOf, decodeSim, encodeSim, finished, initSim, result, snakeIds, step,
   type Cfg, type Dir, type Move, type Sim, type Snap, type State, type Turn,
 } from "./logic";
 
 const MAX_PREDICT = 6; // ticks we run ahead of the last snapshot before waiting
 const FADE_MS = 700;
 const RESEND_TICKS = 4;
+const LEFT_MS = 5000;
+const END_PAUSE_MS = 650;
 const INK = "#3d2c3e";
 
 type TurnSig = { k: "t"; q: [number, number][] };
 type Saved = { sim: Snap; seq: number };
 
-/** Bots take colors no seated player is using, in this order. */
-const BOT_COLOR_ORDER = ["tangerine", "lime", "periwinkle", "cocoa", "sunflower", "teal", "lavender", "bubblegum", "coral", "sky", "mint", "orchid"];
 
 /** Name, color and sprite info for every snake in sim order (seats, then bots). */
 type Who = { id: string; name: string; hex: string; bot: boolean; seat: Seats[number] | null };
@@ -70,13 +70,18 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const outbox = useRef<Turn[]>([]);
   const lastTurnSend = useRef(-1e9);
   const endSent = useRef(false);
+  const endAt = useRef(0);
   const warmUntil = useRef(0);
   const lastCorrection = useRef(0);
   const amRefRef = useRef(amRef);
   const outcomeRef = useRef(outcome);
+  const onlineRef = useRef(online);
+  /** When each seated player was last seen gone (referee only). */
+  const goneSince = useRef<Record<string, number>>({});
   const [hud, setHud] = useState<Hud>(() => hudOf(boot.sim));
 
   useEffect(() => { outcomeRef.current = outcome; }, [outcome]);
+  useEffect(() => { onlineRef.current = online; }, [online]);
 
   useEffect(() => {
     anchor.current.time = performance.now();
@@ -185,7 +190,9 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       let sim = simRef.current;
       const ref = amRefRef.current;
       if (ref && finished(sim, cfg)) {
-        if (!endSent.current) {
+        // Let the last crash burst play for a moment before the results pop up.
+        if (!endAt.current) { endAt.current = now + END_PAUSE_MS; broadcastSnap(sim); }
+        if (!endSent.current && now >= endAt.current) {
           endSent.current = true;
           broadcastSnap(sim);
           sendMove(result(sim, who.map((w) => w.id), cfg.bots));
@@ -200,13 +207,28 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       }
       let snapDue = false;
       let stepped = false;
-      while (sim.tick < due && !(ref && finished(sim, cfg))) {
+      while (sim.tick < due && !finished(sim, cfg)) {
         prevRef.current = sim;
         sim = step(sim, cfg, turnsFor(sim));
         stepped = true;
         if (sim.tick % SNAPSHOT_EVERY === 0) snapDue = true;
       }
       if (!stepped) return;
+      // A player who left (gone a few seconds, longer than a refresh takes) drops out, so their
+      // snake can't steer on forever, or win, with nobody at the controls.
+      if (ref && sim.tick > cfg.startTick) {
+        let dropped = false;
+        const snakes = sim.snakes.map((s, i) => {
+          if (i >= pids.length) return s;
+          const pid = pids[i];
+          if (onlineRef.current.includes(pid)) { delete goneSince.current[pid]; return s; }
+          const since = goneSince.current[pid] ?? (goneSince.current[pid] = now);
+          if (!s.alive || now - since < LEFT_MS) return s;
+          dropped = true;
+          return { ...s, alive: false, died: sim.tick };
+        });
+        if (dropped) { sim = { ...sim, snakes }; snapDue = true; }
+      }
       simRef.current = sim;
       setHud(hudOf(sim));
       if (ref && (snapDue || finished(sim, cfg))) broadcastSnap(sim);
@@ -222,7 +244,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     };
     const t = setInterval(loop, 8);
     return () => clearInterval(t);
-  }, [cfg, tickMs, who, myId, mySeat, sendMove, broadcastSnap, flushTurns, turnsFor]);
+  }, [cfg, tickMs, who, myId, mySeat, pids, sendMove, broadcastSnap, flushTurns, turnsFor]);
 
   // ---- my input ----------------------------------------------------------------
   const turn = useCallback((dir: Dir) => {
@@ -232,7 +254,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     if (!me?.alive) return;
     const list = inputs.current[myId] ?? (inputs.current[myId] = []);
     const queued = list.filter((t) => t.seq > me.ack);
-    if (queued.length >= 2) return;
+    // Buffer up to 3 quick turns (say, a U-turn as up-then-left), applied one per step.
+    if (queued.length >= 3) return;
     const last = queued.length ? queued[queued.length - 1].dir : me.dir;
     if (dir === last || dir === (last + 2) % 4) return;
     const t: Turn = { seq: ++mySeq.current, dir };
@@ -258,6 +281,19 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   }, [playing, turn]);
 
   const myAlive = mySeat !== null && hud.alive[mySeat];
+
+  // Solo: personal best length per arena setup, on this device only.
+  const solo = seats.length === 1 && mySeat !== null;
+  const bestKey = `gn-best:snake-arena:${settings.arena ?? "medium"}:${settings.speed ?? "normal"}:${settings.walls ?? "solid"}:${cfg.bots}`;
+  const [best] = useState<number | null>(() => {
+    if (!solo) return null;
+    try { const v = Number(localStorage.getItem(bestKey)); return v > 0 ? v : null; } catch { return null; }
+  });
+  const finalLen = state.end ? state.end.lengths[0] : null;
+  const newBest = solo && finalLen !== null && (best === null || finalLen > best);
+  useEffect(() => {
+    if (newBest && finalLen !== null) try { localStorage.setItem(bestKey, String(finalLen)); } catch { /* ignore */ }
+  }, [newBest, finalLen, bestKey]);
   const racing = playing && myAlive && !outcome;
   useEffect(() => {
     if (!racing) return;
@@ -290,7 +326,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     if (!el) return;
     const showPad = playing && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640);
     const top = el.getBoundingClientRect().top + window.scrollY;
-    const below = showPad ? 200 : 56;
+    const below = showPad ? 248 : 56;
     const h = Math.max(180, window.innerHeight - top - below);
     const w = el.clientWidth - 6;
     setPad(showPad);
@@ -321,11 +357,37 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     const font = getComputedStyle(canvas).fontFamily || "sans-serif";
     const colors = who.map((w) => w.hex);
     const grid = gridCanvas(cfg, cell, dpr);
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let raf = 0;
+    // Little effects: berries popping in, a sparkle when one is eaten, a burst when a snake crashes.
+    const born = new Map<number, number>();
+    const fx: { x: number; y: number; t: number; color: string; kind: "eat" | "crash" }[] = [];
+    let seen: Sim | null = null;
     const draw = () => {
       raf = requestAnimationFrame(draw);
       const now = performance.now();
       const sim = simRef.current;
+      if (sim !== seen) {
+        const last = seen;
+        seen = sim;
+        const fresh = !last || Math.abs(sim.tick - last.tick) > 8;
+        for (const f of sim.food) if (!born.has(f)) born.set(f, fresh ? 0 : now);
+        for (const f of [...born.keys()]) {
+          if (sim.food.includes(f)) continue;
+          born.delete(f);
+          if (calm || fresh) continue;
+          const eater = sim.snakes.findIndex((s) => s.alive && s.body[0] === f);
+          if (eater >= 0) fx.push({ x: f % cfg.cols, y: Math.floor(f / cfg.cols), t: now, color: colors[eater], kind: "eat" });
+        }
+        if (last && !fresh && !calm) {
+          sim.snakes.forEach((s, i) => {
+            if (s.alive || !last.snakes[i]?.alive) return;
+            const h = s.body[0];
+            // Right where it bonked: half a cell ahead of the head.
+            fx.push({ x: (h % cfg.cols) + DX[s.dir] * 0.5, y: Math.floor(h / cfg.cols) + DY[s.dir] * 0.5, t: now, color: colors[i], kind: "crash" });
+          });
+        }
+      }
       const prev = prevRef.current && prevRef.current.tick === sim.tick - 1 ? prevRef.current : null;
       const a = anchor.current;
       const stepAt = a.time + (sim.tick - a.tick) * tickMs;
@@ -341,8 +403,16 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       // Food: berries that bob a little.
       for (const f of sim.food) {
         const x = (f % cfg.cols + 0.5) * cell, y = (Math.floor(f / cfg.cols) + 0.5) * cell;
-        const bob = Math.sin(now / 260 + f) * cell * 0.04;
-        drawBerry(ctx, x, y + bob, cell);
+        const bob = calm ? 0 : Math.sin(now / 260 + f) * cell * 0.04;
+        const age = calm ? 1 : Math.min(1, (now - (born.get(f) ?? 0)) / 320);
+        // Overshoot a little, then settle.
+        const sc = age >= 1 ? 1 : 1 + 2.7 * (age - 1) ** 3 + 1.7 * (age - 1) ** 2;
+        if (sc <= 0.02) continue;
+        ctx.save();
+        ctx.translate(x, y + bob);
+        ctx.scale(sc, sc);
+        drawBerry(ctx, 0, 0, cell);
+        ctx.restore();
       }
       // Snakes: dead ones first (fading), then the living, mine on top.
       const order = sim.snakes.map((_, i) => i).sort((i, j) => rank(i) - rank(j));
@@ -369,6 +439,57 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         ctx.globalAlpha = 1;
         if (s.alive) tags.push({ x: (pts[0][0] + 0.5) * cell, y: (pts[0][1] + 0.5) * cell, side: s.dir % 2 === 0, name: i === mySeat ? "You" : who[i].name, color: colors[i], me: i === mySeat });
       }
+      // Effects on top of the snakes.
+      for (let k = fx.length - 1; k >= 0; k--) {
+        const e = fx[k];
+        const life = e.kind === "eat" ? 420 : 650;
+        const t = (now - e.t) / life;
+        if (t >= 1) { fx.splice(k, 1); continue; }
+        const cx = (e.x + 0.5) * cell, cy = (e.y + 0.5) * cell;
+        const ease = 1 - (1 - t) * (1 - t);
+        ctx.globalAlpha = 1 - t;
+        if (e.kind === "eat") {
+          ctx.strokeStyle = e.color;
+          ctx.lineWidth = Math.max(1.5, cell * 0.12);
+          ctx.beginPath();
+          ctx.arc(cx, cy, cell * (0.35 + ease * 0.9), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = "#f25f7a";
+          for (let j = 0; j < 6; j++) {
+            const a = (j / 6) * Math.PI * 2 + 0.4;
+            const r = cell * (0.4 + ease * 1.1);
+            ctx.beginPath();
+            ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, Math.max(1, cell * 0.11 * (1 - t)), 0, Math.PI * 2);
+            ctx.fill();
+          }
+        } else {
+          ctx.fillStyle = e.color;
+          ctx.strokeStyle = INK;
+          ctx.lineWidth = Math.max(1, cell * 0.06);
+          for (let j = 0; j < 10; j++) {
+            const a = (j / 10) * Math.PI * 2 + (j % 2) * 0.3;
+            const r = cell * (0.3 + ease * (j % 2 ? 1.4 : 2.1));
+            const sz = Math.max(1.5, cell * (j % 2 ? 0.16 : 0.22) * (1 - t * 0.6));
+            ctx.beginPath();
+            ctx.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, sz, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+          }
+          // A star-shaped "bonk" flash.
+          ctx.fillStyle = "#ffe066";
+          ctx.beginPath();
+          const R = cell * (0.5 + ease * 0.6), r2 = R * 0.45;
+          for (let j = 0; j < 16; j++) {
+            const a = (j / 16) * Math.PI * 2;
+            const rr = j % 2 ? r2 : R;
+            ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+        ctx.globalAlpha = 1;
+      }
       ctx.restore();
       ctx.font = `600 ${Math.max(10, Math.min(14, cell * 0.55))}px ${font}`;
       for (const t of tags) drawTag(ctx, t, cell, W);
@@ -393,11 +514,25 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const ranked = who.map((s, i) => ({ s, i })).sort((a, b) => Number(hud.alive[b.i]) - Number(hud.alive[a.i]) || hud.lengths[b.i] - hud.lengths[a.i]);
 
   return (
-    <div className="flex flex-col items-center gap-2 select-none">
+    // Swipes work anywhere on the board (arena, scoreboard, around the pad), not just on the grid.
+    <div className="flex flex-col items-center gap-2 select-none"
+      style={{ touchAction: racing ? "none" : undefined }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}>
       <div className="card flex min-h-11 w-full max-w-[1000px] items-center justify-between gap-2 px-3 py-1.5 font-display font-semibold">
         <span className={`tabular-nums ${left !== null && left < 15 && !countdown ? "text-berry-dark" : ""}`}>
           {left === null ? "No time limit" : `⏳ ${fmtClock(left)}`}
         </span>
+        {solo && (best !== null || newBest) && (
+          <span key={newBest ? "new" : "old"}
+            className={`shrink-0 rounded-full border-2 border-ink px-2 text-xs sm:text-sm ${newBest ? "pop-in" : "bg-paper"}`}
+            style={newBest ? { background: "#ffe066" } : undefined}
+            data-testid="snake-best">
+            {newBest ? `New best: ${finalLen}!` : `Best ${best}`}
+          </span>
+        )}
         <span className="truncate text-sm text-ink-soft sm:text-base">{status}</span>
       </div>
 
@@ -428,10 +563,6 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
             touchAction: playing ? "none" : undefined,
             width: W + 6, height: H + 6,
           }}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
         >
           <canvas ref={canvasRef} className="block rounded-[9px] font-display" style={{ width: W, height: H }}
             role="img" aria-label="Snake arena" data-referee={amRef ? "1" : "0"} />
@@ -686,18 +817,18 @@ function DPad({ color, onPress, disabled }: { color: string; onPress: (d: Dir) =
       key={d}
       aria-label={label}
       disabled={disabled}
-      className="grid h-16 w-16 place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
+      className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
       style={{ gridArea: area, background: lighten(color, 0.6), boxShadow: "0 3px 0 var(--color-ink)", touchAction: "none" }}
-      onPointerDown={(e) => { e.preventDefault(); onPress(d); }}
+      onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); onPress(d); }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <svg width="24" height="24" viewBox="0 0 22 22" style={{ transform: `rotate(${rot}deg)` }}>
+      <svg width="28" height="28" viewBox="0 0 22 22" style={{ transform: `rotate(${rot}deg)` }}>
         <path d="M11 4L18 15H4Z" fill={INK} strokeLinejoin="round" stroke={INK} strokeWidth="2" />
       </svg>
     </button>
   );
   return (
-    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 4rem)" }}>
+    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 4.5rem)" }}>
       {btn(0, "Up", "u", 0)}
       {btn(3, "Left", "l", -90)}
       {btn(1, "Right", "r", 90)}

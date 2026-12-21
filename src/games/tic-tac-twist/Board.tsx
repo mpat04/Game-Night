@@ -36,9 +36,14 @@ const STYLE = `
 .ttt-pop { animation: ttt-pop 0.38s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; }
 @keyframes ttt-stamp { 0% { transform: scale(1.8); opacity: 0; } 60% { transform: scale(0.92); opacity: 1; } 100% { transform: scale(1); } }
 .ttt-stamp { animation: ttt-stamp 0.45s 0.15s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.ttt-claim .ttt-stamp { animation-delay: 0.5s; }
+@keyframes ttt-fade { from { opacity: 0; } to { opacity: 1; } }
+.ttt-claim { animation: ttt-fade 0.3s 0.38s ease-out both; }
+@keyframes ttt-sweep { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.ttt-sweep { stroke-dasharray: 1; animation: ttt-sweep 0.38s ease-out both; }
 @keyframes ttt-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 .ttt-draw { stroke-dasharray: 1; animation: ttt-draw 0.5s 0.4s ease-out both; }
-@media (prefers-reduced-motion: reduce) { .ttt-glow, .ttt-pop, .ttt-stamp, .ttt-draw { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ttt-glow, .ttt-pop, .ttt-stamp, .ttt-draw, .ttt-claim, .ttt-sweep { animation: none; } }
 `;
 
 export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, roundKey, outcome }: BoardProps<State, Move>) {
@@ -153,6 +158,9 @@ export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, rou
                         disabled={!can}
                         onClick={() => can && sendMove({ t: "play", turn: state.moveNo, board: b, cell: c })}
                         onPointerEnter={(e) => { if (can && e.pointerType === "mouse") setHover(c); }}
+                        onPointerDown={(e) => { if (can && e.pointerType !== "mouse") setHover(c); }}
+                        onPointerUp={(e) => { if (e.pointerType !== "mouse") setHover(null); }}
+                        onPointerCancel={() => setHover(null)}
                         onPointerLeave={() => setHover(null)}
                         aria-label={`Board ${b + 1}, cell ${c + 1}${v !== null ? `, ${seats[v].nickname}` : ""}`}
                         className={`group relative grid place-items-center rounded-[6px] border-2 transition-colors ${
@@ -173,9 +181,23 @@ export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, rou
                   })}
                 </div>
 
+                {state.boardLines[b] && (() => {
+                  const l = state.boardLines[b]!;
+                  const at = (c: number) => [((c % 3) + 0.5) * (100 / 3), (Math.floor(c / 3) + 0.5) * (100 / 3)];
+                  const [x1, y1] = at(l[0]);
+                  const [x2, y2] = at(l[2]);
+                  return (
+                    <svg className="pointer-events-none absolute inset-[3px] sm:inset-1" viewBox="0 0 100 100" aria-hidden>
+                      <g strokeLinecap="round">
+                        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={INK} strokeWidth={13} pathLength={1} className={justClaimed ? "ttt-sweep" : ""} />
+                        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="#ffd43b" strokeWidth={7} pathLength={1} className={justClaimed ? "ttt-sweep" : ""} />
+                      </g>
+                    </svg>
+                  );
+                })()}
                 {status !== null && (
                   <div
-                    className="pointer-events-none absolute inset-0 grid place-items-center rounded-[9px]"
+                    className={`pointer-events-none absolute inset-0 grid place-items-center rounded-[9px] ${justClaimed && status !== "dead" ? "ttt-claim" : ""}`}
                     style={{
                       background: status === "dead"
                         ? "repeating-linear-gradient(45deg, rgba(234,217,198,.85) 0 8px, rgba(255,253,248,.85) 8px 16px)"

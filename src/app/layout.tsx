@@ -19,7 +19,10 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en" className={`${fredoka.variable} ${nunito.variable}`}>
-      <body className="antialiased">{children}</body>
+      <body className="antialiased">
+        {/* One <main> for the whole app: Next keeps a page you navigated away from mounted (hidden), so pages must not bring their own. */}
+        <main>{children}</main>
+      </body>
     </html>
   );
 }

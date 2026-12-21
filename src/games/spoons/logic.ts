@@ -369,7 +369,7 @@ export function outcome(s: State): Outcome | null {
   const reason = s.mode === "one"
     ? s.loser !== null ? "First to four of a kind." : "Everyone else left."
     : "Last one holding a spoon.";
-  if (isBot(id)) return { winner: null, reason, headline: `${nick(s.winner)} the bot wins!` };
+  if (isBot(id)) return { winner: id, reason, headline: `${nick(s.winner)} the bot wins!` };
   return { winner: id, reason };
 }
 
