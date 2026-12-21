@@ -40,7 +40,8 @@ export type Ev =
   | { k: "caught"; by: number; seat: number }
   | { k: "drop"; seat: number }
   | { k: "reshuffle" }
-  | { k: "start"; face: Face };
+  | { k: "start"; face: Face }
+  | { k: "redeal"; seat: number };
 
 export type State = HiddenTable & {
   rules: Rules;
@@ -75,6 +76,8 @@ export type Move =
   | { t: "catch"; seat: number }
   | { t: "drop"; seat: number }
   | { t: "reveal"; id: number; face: Face }
+  /** The dealer's device is gone for good: a fresh deal with me holding the deck. */
+  | { t: "takeover"; from: number }
   | { t: "bot"; seat: number; move: Move };
 
 export const MAX_SEATS = 8;
@@ -97,11 +100,7 @@ export function init(ctx: InitContext<Seat[]>): State {
   const players = seatPlayers(ctx.players, Number(ctx.settings.bots) || 0, MAX_SEATS);
   const n = players.length;
   const rules = rulesOf(ctx.settings, n);
-  const size = fullDeck(false, rules.decks).length;
-  const draw = Array.from({ length: size }, (_, i) => i);
-  const hands: number[][] = players.map(() => []);
-  for (let c = 0; c < rules.handSize; c++) for (let p = 0; p < n; p++) hands[p].push(draw.pop()!);
-  const start = draw.pop()!;
+  const { size, draw, hands, start } = dealCards(rules, players.map(() => false));
   const s: State = {
     players,
     dealer: 0,
@@ -134,6 +133,16 @@ export function init(ctx: InitContext<Seat[]>): State {
 }
 
 // ---- helpers -----------------------------------------------------------------
+
+/** A fresh deal: card ids in the (secret) shuffled order, hands for everyone still in. */
+function dealCards(rules: Rules, out: boolean[]) {
+  const size = fullDeck(false, rules.decks).length;
+  const draw = Array.from({ length: size }, (_, i) => i);
+  const hands: number[][] = out.map(() => []);
+  for (let c = 0; c < rules.handSize; c++) out.forEach((o, p) => { if (!o) hands[p].push(draw.pop()!); });
+  const start = draw.pop()!;
+  return { size, draw, hands, start };
+}
 
 const log = (s: State, ev: Ev) => {
   s.log = [...s.log.slice(-11), { ...ev, n: ++s.n }];
@@ -344,6 +353,22 @@ function step(prev: State, move: Move, by: string, fromDealer: boolean): State |
       log(s, { k: "caught", by: me, seat: t });
       s.called = s.called.map((c, i) => (i === t ? false : c));
       if (!got) return null;
+      syncGrants(s);
+      return s;
+    }
+    case "takeover": {
+      if (s.phase === "over" || move.from !== s.dealer || me === s.dealer || s.out[me] || isBot(by)) return null;
+      s.out[s.dealer] = true;
+      log(s, { k: "drop", seat: s.dealer });
+      if (live(s).length < 2) { finish(s, me); syncGrants(s); return s; }
+      const { size, draw, hands, start } = dealCards(s.rules, s.out);
+      Object.assign(s, {
+        dealer: me, deal: s.deal + 1, faces: {}, reshuffles: [], nextId: size, draw, hands, discard: [start],
+        phase: "setup", dir: 1, suit: null, owe: 0, drew: null, drawnThisTurn: 0,
+        pending: { kind: "start", id: start }, called: s.players.map(() => false),
+      } satisfies Partial<State>);
+      if (s.out[s.turn]) s.turn = nextSeat(s, s.turn);
+      log(s, { k: "redeal", seat: me });
       syncGrants(s);
       return s;
     }

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getBackend, type Identity, type LobbyInfo, type LobbyResult, type PlayerPresence, type RoomChannel } from "@/lib/backend";
 import { HEARTBEAT_MS, HOST_GRACE_MS, MAX_PLAYERS } from "@/lib/constants";
-import { clearSeat, getIdentity, getSeat, saveProfile, saveSeat, type Profile } from "@/lib/identity";
+import { clearSeat, getIdentity, getSeat, markKicked, saveProfile, saveSeat, wasKicked, type Profile } from "@/lib/identity";
 
 export type Phase =
   | "loading"
@@ -84,6 +84,7 @@ export function useLobby(code: string) {
       const r = applyResult(await backend.joinLobby(code, id));
       if (r.status !== "ok") {
         clearSeat(code);
+        if (r.status === "kicked") markKicked(code);
         setPhase(r.status === "kicked" ? "kicked" : r.status === "locked" ? "locked" : r.status === "not_found" ? "not_found" : "error");
         if (r.status === "bad_secret") setError("Your session for this lobby expired. Please rejoin.");
         return;
@@ -134,6 +135,7 @@ export function useLobby(code: string) {
           setMe(null);
           await room.untrack();
           clearSeat(code);
+          markKicked(code);
           setPhase("kicked");
         }
       }
@@ -150,10 +152,17 @@ export function useLobby(code: string) {
         }
         setLobby(r);
         const seat = getSeat(code);
-        if (seat) {
+        if (wasKicked(code)) {
+          setPhase("kicked");
+        } else if (seat) {
           await join(seat, seat.joinedAt);
         } else if (r.locked && r.host_id !== id.playerId) {
-          setPhase("locked");
+          // Locked, but someone who was already in (e.g. left and came back) may return.
+          // For a stranger this only answers "locked" and adds nothing.
+          const j = await backend.joinLobby(code, id);
+          if (cancelled) return;
+          if (j.status === "kicked") { markKicked(code); setPhase("kicked"); }
+          else setPhase(j.status === "ok" ? "setup" : "locked");
         } else {
           setPhase("setup");
         }
@@ -195,7 +204,7 @@ export function useLobby(code: string) {
         if (r.status === "ok") setLobby(r);
         else if (r.status === "not_member") {
           const j = await backend.joinLobby(code, id);
-          if (j.status === "kicked") void goTo("kicked");
+          if (j.status === "kicked") { markKicked(code); void goTo("kicked"); }
           else if (j.status === "not_found") void goTo("not_found");
         } else if (r.status === "not_found") void goTo("not_found");
       } catch { /* try again next beat */ }
@@ -237,6 +246,7 @@ export function useLobby(code: string) {
   const actions = {
     join: (p: Profile) => join(p),
     toggleReady: () => updateMe({ ready: !meRef.current?.ready }),
+    setReady: (ready: boolean) => (meRef.current && meRef.current.ready !== ready ? updateMe({ ready }) : undefined),
     setLocked: (locked: boolean) => hostAction((id) => backend.setLocked(code, id, locked)),
     kick: async (target: string) => {
       const r = await hostAction((id) => backend.kick(code, id, target));

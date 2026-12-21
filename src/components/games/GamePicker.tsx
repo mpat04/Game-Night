@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import { defaultSettings, GAMES, getGame, playerRange, type AnyGame } from "@/games/registry";
 import { BEST_OF_OPTIONS } from "@/games/session";
@@ -34,16 +34,24 @@ function playersLabel(game: AnyGame) {
 const toSeat = (p: PlayerPresence): Seat => ({ playerId: p.playerId, nickname: p.nickname, color: p.color, sprite: p.sprite });
 
 /** Host-only: browse the catalog, then set up a game and pick who plays. */
-export function GamePicker({ players, myId, initialGame, onBrowse, onStart, onClose }: {
+export function GamePicker({ players, myId, initialGame, inGame = false, onBrowse, onStart, onClose }: {
   players: PlayerPresence[];
   myId: string;
   initialGame?: string | null;
+  /** Opened over a running game: "back" returns to it, not to the lobby. */
+  inGame?: boolean;
   onBrowse: (gameId: string | null) => void;
   onStart: (gameId: string, settings: Settings, bestOf: number, seats: Seat[]) => void;
   onClose: () => void;
 }) {
   const [gameId, setGameId] = useState<string | null>(initialGame ?? null);
   const game = gameId ? getGame(gameId) ?? null : null;
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // Each screen (catalog or a game's setup) starts at the top.
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [gameId]);
 
   useEffect(() => {
     onBrowse(gameId ?? "catalog");
@@ -61,24 +69,24 @@ export function GamePicker({ players, myId, initialGame, onBrowse, onStart, onCl
   }, [gameId, onClose]);
 
   return (
-    <div className="fixed inset-0 z-30 overflow-y-auto bg-cream" role="dialog" aria-modal="true" aria-label="Choose a game"
+    <div ref={scroller} className="sheet-in fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-cream" role="dialog" aria-modal="true" aria-label="Choose a game"
       style={{ backgroundImage: "radial-gradient(#f1e2cf 1.2px, transparent 1.2px)", backgroundSize: "22px 22px" }}>
       <div className="mx-auto flex min-h-dvh max-w-4xl flex-col gap-5 px-4 pb-32 pt-5 sm:pt-8">
         <div className="flex items-center gap-3">
           <button className="btn btn-secondary btn-small" onClick={() => (gameId ? setGameId(null) : onClose())}>
-            ← {gameId ? "All games" : "Lobby"}
+            ← {gameId ? "All games" : inGame ? "Back to game" : "Lobby"}
           </button>
-          <h1 className="font-display text-3xl font-bold">{game ? game.name : "Pick a game"}</h1>
+          <h1 key={gameId ?? "all"} className="screen-in min-w-0 truncate font-display text-2xl font-bold sm:text-3xl">{game ? game.name : "Pick a game"}</h1>
         </div>
         {game ? (
           <GameSetup key={game.id} game={game} players={players} myId={myId} onStart={onStart} />
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2">
-            {GAMES.map((g) => (
+            {GAMES.map((g, i) => (
               <li key={g.id}>
                 <button
-                  className="card pop-in flex w-full items-center gap-4 p-4 text-left transition-transform hover:-translate-y-0.5"
-                  style={{ background: `color-mix(in srgb, ${g.accent} 16%, var(--color-paper))` }}
+                  style={{ animationDelay: `${Math.min(i, 10) * 30}ms`, background: `color-mix(in srgb, ${g.accent} 16%, var(--color-paper))` }}
+                  className="card pop-in flex w-full items-center gap-4 p-4 text-left transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
                   onClick={() => setGameId(g.id)}
                 >
                   <span className="grid shrink-0 place-items-center rounded-2xl border-[3px] border-ink bg-paper p-1.5">
@@ -111,17 +119,17 @@ function GameSetup({ game, players, myId, onStart }: {
   const [{ settings, bestOf }, setConfig] = useState(() => savedSettings(game));
   const { min, max } = playerRange(game);
   const party = max > 2 || min < 2;
-  // Default: me plus the next players to join, as many as fit.
-  const [picked, setPicked] = useState<string[]>(() => {
-    const ids = players.map((p) => p.playerId);
-    if (ids.includes(myId)) return [myId, ...ids.filter((i) => i !== myId)].slice(0, max);
-    return ids.slice(0, max);
-  });
-  const present = picked.filter((id) => players.some((p) => p.playerId === id));
+  // Default: me plus the next players to join, as many as fit. It follows people
+  // coming and going until the host picks by hand.
+  const ids = players.map((p) => p.playerId);
+  const auto = (ids.includes(myId) ? [myId, ...ids.filter((i) => i !== myId)] : ids).slice(0, max);
+  const [manual, setManual] = useState<string[] | null>(null);
+  const present = (manual ?? auto).filter((id) => ids.includes(id));
   const ok = present.length >= min && present.length <= max;
 
   function toggle(id: string) {
-    setPicked((cur) => (cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-max)));
+    const cur = present;
+    setManual(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id].slice(-max));
   }
   function update(next: { settings: Settings; bestOf: number }) {
     setConfig(next);
@@ -134,7 +142,7 @@ function GameSetup({ game, players, myId, onStart }: {
   }
 
   return (
-    <div className="grid gap-5 md:grid-cols-[1fr_1.2fr]">
+    <div className="screen-in grid gap-5 md:grid-cols-[1fr_1.2fr]">
       <section className="card flex flex-col gap-3 p-5" style={{ background: `color-mix(in srgb, ${game.accent} 14%, var(--color-paper))` }}>
         <div className="flex items-center gap-3">
           <span className="rounded-2xl border-[3px] border-ink bg-paper p-1.5"><game.Thumbnail size={64} /></span>
@@ -197,7 +205,12 @@ function GameSetup({ game, players, myId, onStart }: {
           onChange={(v) => update({ settings, bestOf: Number(v) })}
         />}
 
-        <button className="btn btn-primary w-full" disabled={!ok} onClick={start}>
+        {!ok && players.length >= min && (
+          <p className="-mb-2 text-center text-sm font-semibold text-berry-dark">
+            {present.length < min ? `Pick ${min - present.length} more ${min - present.length === 1 ? "player" : "players"} to start.` : `Too many players: ${max} at most.`}
+          </p>
+        )}
+        <button className={`btn btn-primary z-10 w-full ${ok ? "sticky bottom-3" : ""}`} disabled={!ok} onClick={start}>
           Start {game.name}{party && ok ? (present.length === 1 ? " · solo" : ` · ${present.length} players`) : ""}
         </button>
       </section>

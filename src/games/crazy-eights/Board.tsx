@@ -1,12 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { BoardProps, Seat } from "../types";
 import { faceLabel, rankOf, SUIT_NAME, SUIT_SYMBOL, SUITS, type Face } from "../shared/cards/deck";
 import { CardBack, CardFace, CardHole } from "../shared/cards/art";
 import { isBot, tableSeats } from "../shared/cards/seats";
 import { EventLog, SeatBox, Tag, goneSeats, useAfter } from "../shared/cards/Table";
 import { useHiddenHands } from "../shared/cards/useHiddenHands";
+import { CardMotion, HandRow, useArrivals, useLater } from "../shared/cards/motion";
 import { botCatch, botTurn } from "./bots";
 import { canPlay, deckFaces, topOf, type Ev, type Move, type State } from "./logic";
 
@@ -51,6 +52,32 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (f) sendMove({ t: "reveal", id: state.pending.id, face: f });
   });
 
+  // After the game the dealer shows everyone what was left in each hand (moves are closed by then, so it's a signal).
+  const [endFaces, setEndFaces] = useState<Record<number, Face>>({});
+  const live = useRef({ state, deck });
+  useEffect(() => { live.current = { state, deck }; });
+  const dealerId = state.players[state.dealer];
+  useEffect(() => {
+    if (!over) return;
+    const off = onSignal((from, raw) => {
+      const m = raw as { t?: string; deal?: number; faces?: Record<number, Face> };
+      if (from === dealerId && m?.t === "end" && m.deal === live.current.state.deal && m.faces && typeof m.faces === "object") setEndFaces(m.faces);
+    });
+    if (!deck) return off;
+    const faces: Record<number, Face> = {};
+    const tell = () => {
+      const { state: s, deck: d } = live.current;
+      if (!d) return;
+      for (const id of s.hands.flat()) { const f = d.faceOf(id, s); if (f) faces[id] = f; }
+      setEndFaces({ ...faces });
+      sendSignal({ t: "end", deal: s.deal, faces });
+    };
+    let k = 0;
+    const first = setTimeout(tell, 250);
+    const again = setInterval(() => { if (++k <= 8) tell(); }, 3000);
+    return () => { off(); clearTimeout(first); clearInterval(again); };
+  }, [over, deck, dealerId, onSignal, sendSignal]);
+
   const botToMove = play && !state.pending && isBot(state.players[state.turn]) && !state.out[state.turn];
   useAfter(deck && botToMove ? `bot:${moveCount}` : null, 900, () => {
     if (!deck || !botToMove) return;
@@ -68,6 +95,9 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (botForgot >= 0) sendMove({ t: "bot", seat: botForgot, move: { t: "last" } });
   }, 1500);
 
+  // The dealer's device has been gone a while: anyone still here can deal afresh.
+  const longGone = useLater(dealerAway && me !== null && !amOut && me !== state.dealer ? `${state.dealer}:${state.deal}` : null, 8000);
+
   // ---- my hand ------------------------------------------------------------------
   const myHand = me !== null ? state.hands[me].map((id) => ({ id, face: faceOf(id) })) : [];
   const sorted = [...myHand].sort((a, b) => sortKey(a.face) - sortKey(b.face));
@@ -75,6 +105,7 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const playable = (id: number, face: Face | null) =>
     myTurn && !dealerAway && !!face && !!topFace && canPlay(state, face) && (!restricted || id === state.drew);
   const anyPlayable = myHand.some((c) => playable(c.id, c.face));
+  const arrival = useArrivals(myHand.map((c) => c.id), state.deal);
 
   const tapCard = (id: number, face: Face | null) => {
     if (!playable(id, face)) return;
@@ -119,18 +150,48 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   if (choosing !== null) buttons.push(<button key="cancel" className="btn btn-secondary btn-small" onClick={() => setChoosing(null)}>Cancel</button>);
   const myCount = me !== null ? state.hands[me].length : 0;
   if (play && state.rules.lastCard && me !== null && !amOut && !state.called[me] && (myCount === 1 || (myCount === 2 && myTurn))) {
-    buttons.push(<button key="last" className="btn btn-mint" onClick={() => sendMove({ t: "last" })}>Last card!</button>);
+    buttons.push(<button key="last" className="btn btn-mint cm-nudge" onClick={() => sendMove({ t: "last" })}>Last card!</button>);
   }
   if (play && state.rules.lastCard && me !== null && !amOut) {
     state.players.forEach((_, i) => {
       if (i !== me && !state.out[i] && !state.called[i] && state.hands[i].length === 1)
-        buttons.push(<button key={`catch-${i}`} className="btn btn-primary btn-small" onClick={() => sendMove({ t: "catch", seat: i })}>Catch {name(i)}! (+2)</button>);
+        buttons.push(<button key={`catch-${i}`} className="btn btn-primary btn-small cm-nudge" onClick={() => sendMove({ t: "catch", seat: i })}>Catch {name(i)}! (+2)</button>);
     });
   }
+  if (longGone) buttons.push(<button key="takeover" className="btn btn-primary btn-small" onClick={() => sendMove({ t: "takeover", from: state.dealer })}>Deal again without {name(state.dealer)}</button>);
   for (const g of play || state.phase === "setup" ? goneSeats(state.players, state.out, state.dealer, me, online, isBot) : [])
     buttons.push(<button key={`drop-${g}`} className="btn btn-secondary btn-small" onClick={() => sendMove({ t: "drop", seat: g })}>Continue without {name(g)}</button>);
 
+  // Laptop: 1–9 / 0 play the n-th card, D draws, P passes, L says "Last card!"; S/H/D/C pick a suit.
+  const keys = useRef({ sorted, tapCard, chooseSuit, choosing, drawOk, buttons: { pass: false, last: false } });
+  const passOk = myTurn && !dealerAway && choosing === null && state.owe === 0 && ((state.drew !== null && (state.rules.draw === "one" || !canDraw)) || !canDraw);
+  const lastOk = play && state.rules.lastCard && me !== null && !amOut && !state.called[me] && (myCount === 1 || (myCount === 2 && myTurn));
+  useEffect(() => { keys.current = { sorted, tapCard, chooseSuit, choosing, drawOk, buttons: { pass: passOk, last: lastOk } }; });
+  useEffect(() => {
+    const down = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      const k = keys.current;
+      const key = e.key.toLowerCase();
+      if (k.choosing !== null) {
+        const suit = { s: "S", h: "H", d: "D", c: "C", "1": "S", "2": "H", "3": "D", "4": "C" }[key];
+        if (suit) k.chooseSuit(suit);
+        return;
+      }
+      if (/^[0-9]$/.test(key)) {
+        const c = k.sorted[key === "0" ? 9 : Number(key) - 1];
+        if (c) k.tapCard(c.id, c.face);
+      } else if (key === "d" && k.drawOk) sendMove({ t: "draw" });
+      else if (key === "p" && k.buttons.pass) sendMove({ t: "pass" });
+      else if (key === "l" && k.buttons.last) sendMove({ t: "last" });
+    };
+    window.addEventListener("keydown", down);
+    return () => window.removeEventListener("keydown", down);
+  }, [sendMove]);
+
   // ---- layout ---------------------------------------------------------------------
+  const lastPlay = [...state.log].reverse().find((e) => e.k === "play" || e.k === "start");
+  const pileAnim = !lastPlay || lastPlay.k === "start" ? "cm-flip" : lastPlay.by === me ? "cm-from-me" : "cm-from-them";
   const order = me === null ? [...Array(n).keys()] : [...Array(n - 1).keys()].map((k) => (me + 1 + k) % n);
   const crowded = n > 4;
   const tags = (seat: number) => (
@@ -145,11 +206,12 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
 
   return (
     <div className="flex flex-col gap-3">
+      <CardMotion />
       <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3"}`}>
         {order.map((seat) => (
           <SeatBox key={seat} seat={seats[seat]} name={name(seat)} turn={play && state.turn === seat} dim={state.out[seat]} tags={tags(seat)} count={state.hands[seat].length} compact={crowded}>
             {over && state.hands[seat].length > 0 && (
-              <div className="flex flex-wrap gap-0.5">{state.hands[seat].map((id) => state.faces[id] ? <CardFace key={id} face={state.faces[id]} size="xs" /> : null)}</div>
+              <div className="flex flex-wrap gap-0.5">{state.hands[seat].map((id) => { const f = state.faces[id] ?? endFaces[id]; return f ? <div key={id} className="cm-flip"><CardFace face={f} size="xs" /></div> : null; })}</div>
             )}
           </SeatBox>
         ))}
@@ -165,7 +227,7 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             <span className="text-xs font-bold text-ink-soft">Deck</span>
           </div>
           <div className="flex flex-col items-center gap-1">
-            {topFace ? <div key={top} className="pop-in"><CardFace face={topFace} size="md" /></div> : <CardBack size="md" />}
+            {topFace ? <div key={top} className={pileAnim}><CardFace face={topFace} size="md" /></div> : <CardBack size="md" />}
             <span className="text-xs font-bold text-ink-soft">Pile</span>
           </div>
           <div className="flex flex-col items-center gap-1.5 pb-5">
@@ -195,26 +257,31 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             Your hand <b className="rounded-full border-2 border-ink bg-paper px-1.5 text-xs tabular-nums">{myCount}</b>
             {state.called[me] && myCount === 1 && <Tag tone="berry">Last card!</Tag>}
           </div>
-          <div className="flex max-w-full flex-wrap justify-center gap-1.5 sm:gap-2">
-            {sorted.map(({ id, face }) => {
+          <HandRow>
+            {sorted.map(({ id, face }, i) => {
               const ok = playable(id, face);
               const isNew = id === state.drew;
+              const a = arrival(id);
+              const size = sorted.length > 7 ? "md" : "lg";
               return (
-                <button
-                  key={id}
-                  type="button"
-                  disabled={!ok}
-                  onClick={() => tapCard(id, face)}
-                  aria-label={face ? faceLabel(face) : "Card"}
-                  className={`relative transition-transform duration-150 ${ok ? "cursor-pointer -translate-y-1.5 hover:-translate-y-3" : myTurn && face ? "opacity-60" : ""} ${choosing === id ? "-translate-y-3" : ""}`}
-                >
-                  {face ? <CardFace face={face} size={sorted.length > 5 ? "md" : "lg"} /> : <CardBack size={sorted.length > 5 ? "md" : "lg"} />}
-                  {ok && <span className="pointer-events-none absolute -inset-1 rounded-xl border-[3px] border-dashed border-ink/60" />}
-                  {isNew && <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full border-2 border-ink bg-butter px-1.5 text-[0.6rem] font-extrabold">NEW</span>}
-                </button>
+                <div key={id} className={a.className} style={a.style}>
+                  <button
+                    type="button"
+                    disabled={!ok}
+                    onClick={() => tapCard(id, face)}
+                    aria-label={face ? faceLabel(face) : "Card"}
+                    title={i < 10 ? `Key ${(i + 1) % 10}` : undefined}
+                    className={`relative block touch-manipulation transition-transform duration-150 ${ok ? "cursor-pointer -translate-y-2 hover:-translate-y-3.5 active:-translate-y-1" : myTurn && face ? "opacity-60" : ""} ${choosing === id ? "-translate-y-4" : ""}`}
+                  >
+                    {face ? <div key="f" className="cm-flip"><CardFace face={face} size={size} /></div> : <CardBack size={size} />}
+                    {ok && <span className="pointer-events-none absolute -inset-1 rounded-xl border-[3px] border-dashed border-ink/60" />}
+                    {isNew && <span className="absolute -top-2 left-1/2 -translate-x-1/2 rounded-full border-2 border-ink bg-butter px-1.5 text-[0.6rem] font-extrabold">NEW</span>}
+                  </button>
+                </div>
               );
             })}
-          </div>
+          </HandRow>
+          {myTurn && <p className="hidden text-xs font-semibold text-ink-soft sm:block">Keys: 1–9 play a card · D draws · P passes · L says &quot;Last card!&quot;</p>}
         </div>
       )}
 
@@ -248,5 +315,6 @@ function describe(e: Ev, name: (s: number) => string, s: State): string {
     case "caught": return `${who} caught ${name(e.seat)} without saying "Last card!" (+2).`;
     case "drop": return `${name(e.seat)} left the game.`;
     case "reshuffle": return "The pile was shuffled into a new deck.";
+    case "redeal": return `${name(e.seat)} dealt a fresh game.`;
   }
 }

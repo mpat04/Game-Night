@@ -147,7 +147,7 @@ export function ProfileForm({ code, players, isHost, conflict, busy, onSubmit }:
           </div>
         </fieldset>
 
-        <button className="btn btn-primary w-full text-xl" type="submit" disabled={!canSubmit}>
+        <button className={`btn btn-primary z-10 w-full text-xl ${canSubmit ? "sticky bottom-3" : ""}`} type="submit" disabled={!canSubmit}>
           {busy ? "Joining…" : isHost ? "Open the lobby" : "Join the lobby"}
         </button>
       </form>

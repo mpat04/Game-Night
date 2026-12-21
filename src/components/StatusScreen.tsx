@@ -19,7 +19,7 @@ const COPY: Record<Kind, { title: string; body: string; sprite: string; color: s
   error: { title: "Something went wrong", body: "We couldn't reach the game server. Check your connection and try again.", sprite: "alien", color: "lime" },
 };
 
-export function StatusScreen({ kind, detail, onRetry }: { kind: Kind; detail?: string | null; onRetry?: () => void }) {
+export function StatusScreen({ kind, detail, onRetry, retryLabel = "Try again" }: { kind: Kind; detail?: string | null; onRetry?: () => void; retryLabel?: string }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const c = COPY[kind];
@@ -46,7 +46,7 @@ export function StatusScreen({ kind, detail, onRetry }: { kind: Kind; detail?: s
           <div className="mt-3 flex w-full flex-col gap-3">
             {onRetry && (
               <button className="btn btn-mint w-full" onClick={onRetry}>
-                Try again
+                {retryLabel}
               </button>
             )}
             {kind !== "error" && (

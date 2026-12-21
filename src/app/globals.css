@@ -100,6 +100,84 @@ body {
   animation: wiggle 0.4s ease-in-out;
 }
 
+/* ---- Lobby & framework motion (screens, players coming and going, results) ---- */
+@keyframes screen-in {
+  from { transform: translateY(10px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+/* "backwards", not "both": a lingering transform would trap position:fixed children. */
+.screen-in {
+  animation: screen-in 0.28s ease-out backwards;
+}
+@keyframes sheet-in {
+  from { transform: translateY(32px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+.sheet-in {
+  animation: sheet-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1.1) backwards;
+}
+@keyframes pop-out {
+  to { transform: scale(0.6) rotate(4deg); opacity: 0; }
+}
+.pop-out {
+  animation: pop-out 0.3s ease-in both;
+  pointer-events: none;
+}
+@keyframes hop {
+  0%, 100% { transform: translateY(0); }
+  35% { transform: translateY(-18%) scale(1.06, 0.95); }
+  60% { transform: translateY(0) scale(0.96, 1.04); }
+}
+.hop {
+  display: inline-block;
+  animation: hop 0.45s ease-out;
+}
+@keyframes menu-in {
+  from { transform: translateY(-6px) scale(0.96); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.menu-in {
+  transform-origin: top right;
+  animation: menu-in 0.16s ease-out both;
+}
+.waiting-dots::after {
+  content: "…";
+  display: inline-block;
+  width: 1.2em;
+  text-align: left;
+  animation: dots 1.4s steps(4, jump-none) infinite;
+  clip-path: inset(0 100% 0 0);
+}
+@keyframes dots {
+  to { clip-path: inset(0 0 0 0); }
+}
+@keyframes confetti-fall {
+  0% { transform: translate3d(0, -10vh, 0) rotate(0); opacity: 1; }
+  100% { transform: translate3d(var(--drift, 0), 105vh, 0) rotate(720deg); opacity: 0.9; }
+}
+.confetti {
+  position: fixed;
+  top: 0;
+  width: 10px;
+  height: 14px;
+  border: 2px solid var(--color-ink);
+  border-radius: 3px;
+  pointer-events: none;
+  animation: confetti-fall 2.6s cubic-bezier(0.3, 0.6, 0.5, 1) both;
+}
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+.result-backdrop {
+  animation: fade-in 0.25s ease-out both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .result-backdrop,
+  .screen-in, .sheet-in, .pop-out, .hop, .menu-in { animation: none; }
+  .waiting-dots::after { animation: none; clip-path: none; }
+  .confetti { display: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sprite-bounce, .pop-in, .toast-in, .wiggle:hover {
     animation: none;

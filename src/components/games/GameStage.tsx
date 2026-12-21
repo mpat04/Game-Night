@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import type { GameSessionApi } from "@/games/useGameSession";
 import type { Seat } from "@/games/types";
@@ -8,15 +8,15 @@ import type { PlayerPresence } from "@/lib/backend";
 import { getColor } from "@/lib/colors";
 
 /** The match screen everyone in the lobby sees: the seated players play, the rest watch. */
-export function GameStage({ api, players, myId, isHost, onChangeGame }: {
+export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }: {
   api: GameSessionApi;
   players: PlayerPresence[];
   myId: string;
   isHost: boolean;
   onChangeGame: () => void;
+  onLeave?: () => void;
 }) {
   const { session, game, state, outcome, score, actions } = api;
-  const [menu, setMenu] = useState(false);
   if (!session || !game || state === null || !score) return null;
 
   const seats = session.seats;
@@ -32,25 +32,24 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
   const Board = game.Board;
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pb-8 pt-3 sm:gap-4 sm:px-4 sm:pt-5">
+    <main key={session.id} className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pb-8 pt-3 sm:gap-4 sm:px-4 sm:pt-5">
       <header className="flex items-center gap-2">
-        <h1 className="font-display text-2xl font-bold sm:text-3xl">{game.name}</h1>
-        <span className="rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold">
-          {session.bestOf === 1 ? "One game" : `Round ${session.round} · best of ${session.bestOf}`}
-        </span>
-        {mySeat === null && <span className="rounded-full border-2 border-ink bg-sky-soft px-2 text-xs font-extrabold">Watching</span>}
-        {isHost && (
-          <div className="relative ml-auto">
-            <button className="btn btn-secondary btn-small" onClick={() => setMenu((m) => !m)} aria-expanded={menu}>Host ▾</button>
-            {menu && (
-              <div className="card absolute right-0 top-12 z-20 flex w-48 flex-col gap-1 p-2">
-                <button className="rounded-lg px-3 py-2 text-left font-display font-semibold hover:bg-butter" onClick={() => { setMenu(false); actions.rematch(); }}>Restart match</button>
-                <button className="rounded-lg px-3 py-2 text-left font-display font-semibold hover:bg-butter" onClick={() => { setMenu(false); onChangeGame(); }}>Change game</button>
-                <button className="rounded-lg px-3 py-2 text-left font-display font-semibold text-berry-dark hover:bg-butter" onClick={() => { setMenu(false); actions.end(); }}>End, back to lobby</button>
-              </div>
-            )}
-          </div>
-        )}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <h1 className="min-w-0 truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{game.name}</h1>
+          <span className="flex shrink-0 gap-1.5">
+            <span key={session.round} className="pop-in rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold">
+              {session.bestOf === 1 ? "One game" : `Round ${session.round} · best of ${session.bestOf}`}
+            </span>
+            {mySeat === null && <span className="rounded-full border-2 border-ink bg-sky-soft px-2 text-xs font-extrabold">Watching</span>}
+          </span>
+        </div>
+        <StageMenu
+          isHost={isHost}
+          onRestart={actions.rematch}
+          onChangeGame={onChangeGame}
+          onEnd={actions.end}
+          onLeave={onLeave}
+        />
       </header>
 
       {duel ? (
@@ -64,16 +63,23 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
         <section className="flex flex-wrap justify-center gap-1.5" aria-label="Players">
           {seats.map((s, i) => (
             <SeatChip key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
-              isMe={s.playerId === myId} online={online(s.playerId)} />
+              isMe={s.playerId === myId} online={online(s.playerId)} turn={turn === s.playerId} />
           ))}
         </section>
       )}
 
       {dropped.length > 0 && !outcome && (
-        <p className="rounded-xl border-[3px] border-ink bg-butter px-3 py-2 text-center font-display font-semibold">
-          {names(dropped)} dropped out.{" "}
-          {duel ? "Waiting for them to come back…" : "The race goes on without them."}
-        </p>
+        <div className="toast-in flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-xl border-[3px] border-ink bg-butter px-3 py-2 text-center font-display font-semibold">
+          <span>
+            {names(dropped)} dropped out.{" "}
+            {duel ? "Waiting for them to come back…" : "The race goes on without them."}
+          </span>
+          {duel && (isHost ? (
+            <button className="btn btn-secondary btn-small" onClick={actions.end}>Back to lobby</button>
+          ) : (
+            <span className="text-sm text-ink-soft">The host can end the game from their menu.</span>
+          ))}
+        </div>
       )}
 
       <section className="relative">
@@ -130,19 +136,114 @@ export function GameStage({ api, players, myId, isHost, onChangeGame }: {
   );
 }
 
+type MenuItem = { label: string; run: () => void; confirm?: string; danger?: boolean };
+
+/** Top-right menu: everyone can leave; the host also restarts, swaps or ends the game. */
+function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
+  isHost: boolean; onRestart: () => void; onChangeGame: () => void; onEnd: () => void; onLeave?: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [arm, setArm] = useState<string | null>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const armedAt = useRef(0);
+
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) { setOpen(false); setArm(null); } };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); setArm(null); } };
+    document.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("pointerdown", away); window.removeEventListener("keydown", esc); };
+  }, [open]);
+
+  const items: MenuItem[] = [
+    ...(isHost ? [
+      { label: "Restart match", run: onRestart, confirm: "Tap again to restart" },
+      { label: "Change game", run: onChangeGame },
+      { label: "End, back to lobby", run: onEnd, confirm: "Tap again to end for everyone", danger: true },
+    ] : []),
+    ...(onLeave ? [{ label: "Leave lobby", run: onLeave, confirm: "Tap again to leave", danger: true }] : []),
+  ];
+  if (!items.length) return null;
+
+  return (
+    <div ref={box} className="relative shrink-0">
+      <button
+        className="btn btn-secondary btn-small min-h-11"
+        onClick={() => { setOpen((o) => !o); setArm(null); }}
+        aria-expanded={open}
+        aria-haspopup="menu"
+      >
+        {isHost ? <><span aria-hidden>👑</span> Host</> : "Menu"} <span aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
+      </button>
+      {open && (
+        <div className="card menu-in absolute right-0 top-14 z-30 flex w-60 flex-col gap-1 p-2" role="menu">
+          {items.map((it) => {
+            const armed = arm === it.label;
+            return (
+              <button
+                key={it.label}
+                role="menuitem"
+                className={`min-h-11 rounded-lg px-3 py-2 text-left font-display font-semibold transition-colors ${
+                  armed ? "bg-berry text-white" : it.danger ? "text-berry-dark hover:bg-butter" : "hover:bg-butter"
+                }`}
+                onClick={() => {
+                  if (it.confirm && !armed) { setArm(it.label); armedAt.current = performance.now(); return; }
+                  // A double-tap shouldn't arm and confirm in one go.
+                  if (it.confirm && performance.now() - armedAt.current < 350) return;
+                  setOpen(false);
+                  setArm(null);
+                  it.run();
+                }}
+              >
+                {armed ? it.confirm : it.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const CONFETTI = ["#FF7A6B", "#FCC419", "#38D9A9", "#4DABF7", "#B197FC", "#F783AC", "#94D82D"];
+
+/** A short, one-off burst of paper confetti. */
+function Confetti() {
+  return (
+    <div aria-hidden className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
+      {Array.from({ length: 28 }, (_, i) => (
+        <span
+          key={i}
+          className="confetti"
+          style={{
+            left: `${(i * 37 + 7) % 100}%`,
+            background: CONFETTI[i % CONFETTI.length],
+            animationDelay: `${(i % 7) * 90}ms`,
+            animationDuration: `${2.2 + ((i * 13) % 10) / 10}s`,
+            ["--drift" as string]: `${((i * 53) % 120) - 60}px`,
+            borderRadius: i % 3 === 0 ? "999px" : undefined,
+          }}
+        />
+      ))}
+    </div>
+  );
+}
+
 function names(seats: Seat[]) {
   const n = seats.map((s) => s.nickname);
   return n.length <= 1 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 }
 
-function SeatChip({ seat, wins, showWins, isMe, online }: { seat: Seat; wins: number; showWins: boolean; isMe: boolean; online: boolean }) {
+function SeatChip({ seat, wins, showWins, isMe, online, turn }: { seat: Seat; wins: number; showWins: boolean; isMe: boolean; online: boolean; turn: boolean }) {
   const hex = getColor(seat.color).hex;
   return (
     <span
-      className={`flex items-center gap-1 rounded-full border-[3px] py-0.5 pl-0.5 pr-2.5 font-display text-sm font-semibold ${isMe ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line"}`}
-      style={{ background: `color-mix(in srgb, ${hex} ${isMe ? 34 : 16}%, var(--color-paper))` }}
+      className={`flex items-center gap-1 rounded-full border-[3px] py-0.5 pl-0.5 pr-2.5 font-display text-sm font-semibold transition-transform duration-200 ${isMe || turn ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line"} ${turn ? "-translate-y-0.5 ring-[3px]" : ""}`}
+      style={{ background: `color-mix(in srgb, ${hex} ${isMe || turn ? 34 : 16}%, var(--color-paper))`, ["--tw-ring-color" as string]: hex }}
+      title={turn ? `${isMe ? "Your" : `${seat.nickname}'s`} turn` : undefined}
     >
-      <Sprite sprite={seat.sprite} color={seat.color} size={26} className={online ? "" : "opacity-40 grayscale"} />
+      <Sprite sprite={seat.sprite} color={seat.color} size={26} bounce={turn} className={online ? "" : "opacity-40 grayscale"} />
       <span className="max-w-[7rem] truncate">{isMe ? "You" : seat.nickname}</span>
       {showWins && <b className="ml-0.5 tabular-nums">{wins}</b>}
     </span>
@@ -177,7 +278,8 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
 }) {
   const [hidden, setHidden] = useState(false);
   const roundWinner = seats.find((s) => s.playerId === winner) ?? null;
-  const star = matchOver ? champion ?? roundWinner : roundWinner;
+  // A tied match has no star, even if someone took the last round.
+  const star = matchOver && bestOf > 1 ? champion : roundWinner;
   const iAmIn = seats.some((s) => s.playerId === myId);
   const title = headline && !(matchOver && bestOf > 1) ? headline : matchOver && bestOf > 1
     ? champion ? (champion.playerId === myId ? "You win the match!" : `${champion.nickname} wins the match!`) : "Match tied!"
@@ -186,17 +288,22 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
   const scoreLine = duel
     ? `${seats[0].nickname} ${wins[0]} – ${wins[1]} ${seats[1].nickname}`
     : seats.map((s, i) => ({ s, w: wins[i] })).sort((a, b) => b.w - a.w).map(({ s, w }) => `${s.nickname} ${w}`).join(" · ");
-  const sub = matchOver && bestOf > 1 ? (duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`) : reason;
+  const last = roundWinner ? `${roundWinner.playerId === myId ? "You" : roundWinner.nickname} took the last round.` : "The last round was a draw.";
+  const sub = matchOver && bestOf > 1 ? `${duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`}${champion ? "" : `. ${last}`}` : reason;
+
+  // Celebrate when I won (the round, or the whole match).
+  const iWon = !!star && (star.playerId === myId || (matchOver && champion?.playerId === myId));
 
   if (hidden) {
     return (
-      <button className="btn btn-primary btn-small fixed bottom-3 right-3 z-30" onClick={() => setHidden(false)}>
-        Show result
+      <button className="btn btn-primary btn-small pop-in fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-30" onClick={() => setHidden(false)}>
+        {isHost ? "What's next?" : "Show result"}
       </button>
     );
   }
   return (
-    <div className="fixed inset-0 z-30 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-labelledby="result-title">
+    <div className="result-backdrop fixed inset-0 z-30 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      {iWon && <Confetti />}
       <div className="card pop-in w-full max-w-sm p-6 text-center">
         <div className="mb-2 flex flex-wrap justify-center gap-2">
           {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : seats.map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
@@ -213,8 +320,8 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
                 <button className="btn btn-primary" onClick={onNext}>Next round</button>
               )}
               <div className="flex gap-2">
-                <button className="btn btn-secondary flex-1" onClick={onChangeGame}>Change game</button>
-                <button className="btn btn-secondary flex-1" onClick={onEnd}>Lobby</button>
+                <button className="btn btn-secondary flex-1 px-2 text-base sm:px-3" onClick={onChangeGame}>Change game</button>
+                <button className="btn btn-secondary flex-1 px-2 text-base sm:px-3" onClick={onEnd}>Back to lobby</button>
               </div>
             </>
           ) : (

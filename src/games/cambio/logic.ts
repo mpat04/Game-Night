@@ -28,7 +28,7 @@ export type Ev =
   | { k: "power"; by: number; power: PowerKind; picks: { seat: number; slot: number }[]; swapped?: boolean }
   | { k: "skip"; by: number }
   | { k: "stick"; by: number; seat: number; slot: number; face: Face; ok: boolean; penalty: boolean }
-  | { k: "give"; by: number; to: number }
+  | { k: "give"; by: number; to: number; from?: number; slot?: number }
   | { k: "cambio"; by: number; auto?: boolean }
   | { k: "drop"; seat: number }
   | { k: "reshuffle" }
@@ -494,7 +494,7 @@ export function apply(prev: State, move: Move, by: string): State | null {
       s.hands[me] = s.hands[me].map((c, i) => (i === move.slot ? null : c));
       s.hands[g.to] = s.hands[g.to].map((c, i) => (i === g.slot ? id : c));
       s.give = null;
-      log(s, { k: "give", by: me, to: g.to });
+      log(s, { k: "give", by: me, to: g.to, from: move.slot, slot: g.slot });
       checkEmpty(s);
       return s;
     }
@@ -566,7 +566,7 @@ export function outcome(s: State): Outcome | null {
   if (tied.length > 1) return { winner: null, reason: `Tied on ${pts(best)}.` };
   const w = tied[0];
   const callerNote =
-    s.caller === null ? "" : s.caller === w.seat ? " Called Cambio and made it." : " The Cambio call fell short.";
+    s.caller === null ? (s.finalWhy === "deck" ? " The deck ran out." : "") : s.caller === w.seat ? " Called Cambio and made it." : " The Cambio call fell short.";
   const id = s.players[w.seat];
   const reason = `Lowest hand: ${pts(w.total)}.${callerNote}`;
   // The match layer only knows human seats, so a bot's win counts as nobody's.
