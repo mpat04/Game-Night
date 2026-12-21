@@ -14,6 +14,7 @@ const MAX_PREDICT = 6; // ticks we run ahead of the last snapshot before waiting
 const FADE_MS = 700;
 const RESEND_TICKS = 4;
 const LEFT_MS = 5000;
+const END_PAUSE_MS = 650;
 const INK = "#3d2c3e";
 
 type TurnSig = { k: "t"; q: [number, number][] };
@@ -71,6 +72,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const outbox = useRef<Turn[]>([]);
   const lastTurnSend = useRef(-1e9);
   const endSent = useRef(false);
+  const endAt = useRef(0);
   const warmUntil = useRef(0);
   const lastCorrection = useRef(0);
   const amRefRef = useRef(amRef);
@@ -190,7 +192,9 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       let sim = simRef.current;
       const ref = amRefRef.current;
       if (ref && finished(sim, cfg)) {
-        if (!endSent.current) {
+        // Let the last crash burst play for a moment before the results pop up.
+        if (!endAt.current) { endAt.current = now + END_PAUSE_MS; broadcastSnap(sim); }
+        if (!endSent.current && now >= endAt.current) {
           endSent.current = true;
           broadcastSnap(sim);
           sendMove(result(sim, who.map((w) => w.id), cfg.bots));
@@ -205,7 +209,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       }
       let snapDue = false;
       let stepped = false;
-      while (sim.tick < due && !(ref && finished(sim, cfg))) {
+      while (sim.tick < due && !finished(sim, cfg)) {
         prevRef.current = sim;
         sim = step(sim, cfg, turnsFor(sim));
         stepped = true;
