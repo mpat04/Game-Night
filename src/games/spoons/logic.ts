@@ -27,7 +27,8 @@ export type Ev =
   | { k: "nope"; by: number }
   | { k: "lose"; seat: number; letters: number; out: boolean }
   | { k: "refill" }
-  | { k: "drop"; seat: number };
+  | { k: "drop"; seat: number }
+  | { k: "redeal"; seat: number };
 
 export type State = HiddenTable & {
   mode: Mode;
@@ -66,6 +67,8 @@ export type Move =
   | { t: "next" }
   | { t: "refill"; ids: number[] }
   | { t: "drop"; seat: number }
+  /** The dealer's device is gone for good: deal a fresh hand with me holding the deck. */
+  | { t: "takeover"; from: number }
   | { t: "bot"; seat: number; move: Move };
 
 export const MAX_SEATS = 8;
@@ -290,6 +293,21 @@ function step(prev: State, move: Move, by: string, fromDealer: boolean): State |
     case "next": {
       if (me !== s.dealer || s.phase !== "between") return null;
       s.starter = nextAlive(s, s.starter);
+      dealHand(s);
+      return s;
+    }
+    case "takeover": {
+      if (s.phase === "over" || move.from !== s.dealer || me === s.dealer || s.out[me] || !s.alive[me] || isBot(by)) return null;
+      const old = s.dealer;
+      s.out = s.out.map((o, i) => (i === old ? true : o));
+      s.alive = s.alive.map((a, i) => (i === old ? false : a));
+      log(s, { k: "drop", seat: old });
+      s.dealer = me;
+      const left = s.alive.map((a, i) => (a ? i : -1)).filter((i) => i >= 0);
+      if (left.length <= 1) { s.phase = "over"; s.winner = left[0] ?? null; s.loser = null; syncGrants(s); return s; }
+      if (!s.alive[s.starter]) s.starter = nextAlive(s, s.starter);
+      log(s, { k: "redeal", seat: me });
+      s.hand -= 1; // the same hand, dealt again
       dealHand(s);
       return s;
     }

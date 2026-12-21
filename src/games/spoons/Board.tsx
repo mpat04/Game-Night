@@ -8,6 +8,7 @@ import { CardBack, CardFace, CardHole, INK } from "../shared/cards/art";
 import { isBot, tableSeats } from "../shared/cards/seats";
 import { EventLog, SeatBox, Tag, goneSeats, useAfter } from "../shared/cards/Table";
 import { useHiddenHands } from "../shared/cards/useHiddenHands";
+import { CardMotion, useArrivals, useLater } from "../shared/cards/motion";
 import { botChoice } from "./bots";
 import { CARDS, LETTERS, chain, frontOf, isSet, spoonCount, type Ev, type Move, type State } from "./logic";
 
@@ -102,6 +103,9 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const dry = deck && state.phase === "play" && !state.draw.length && state.trash.length > 0;
   useAfter(dry ? `refill:${moveCount}` : null, 300, () => { if (dry) sendMove({ t: "refill", ids: state.trash }); });
 
+  // The dealer's device has been gone a while: anyone still playing can deal afresh.
+  const longGone = useLater(dealerAway && me !== null && state.alive[me] && me !== state.dealer ? `${state.dealer}:${state.deal}` : null, 8000);
+
   // ---- my cards ---------------------------------------------------------------------
   const myIds = me !== null ? state.hands[me] : [];
   const myFaces = myIds.map((id) => faceOf(id));
@@ -110,6 +114,8 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const waiting = me === null ? 0 : c[0] === me ? state.draw.length : state.queues[me]?.length ?? 0;
   const canPass = live && inHand && !haveSpoon && state.checking !== me && front !== null && !!frontFace && !dealerAway;
   const fourKind = isSet(myFaces);
+  const arrival = useArrivals(myIds, state.deal);
+  const urgent = live && inHand && !haveSpoon && state.grabbed.length > 0;
 
   const pass = (give: number) => { if (canPass && front !== null) sendMove({ t: "pass", front, give }); };
   const grab = () => {
@@ -181,7 +187,8 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const gone = live || state.phase === "setup" ? goneSeats(state.players, state.out, state.dealer, me, online, isBot) : [];
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={`flex flex-col gap-3 ${urgent ? "max-sm:pb-20" : ""}`}>
+      <CardMotion />
       <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3"}`}>
         {order.map((seat) => (
           <SeatBox key={seat} seat={seats[seat]} name={name(seat)} turn={false} dim={!state.alive[seat]} tags={tags(seat)} compact={crowded}>
@@ -196,14 +203,25 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       </div>
 
       <div className="card flex flex-col items-center gap-3 bg-butter/60 px-3 py-4">
-        <div className="flex flex-wrap items-center justify-center gap-2" aria-label={`${spoons - state.grabbed.length} of ${spoons} spoons left`}>
+        <div key={state.grabbed.length > 0 ? "on" : "off"} className={`flex flex-wrap items-center justify-center gap-2 ${state.grabbed.length > 0 ? "cm-shake" : ""}`} aria-label={`${spoons - state.grabbed.length} of ${spoons} spoons left`}>
           {Array.from({ length: spoons }, (_, i) => {
             const holder = state.grabbed[i];
             return holder === undefined ? (
-              <span key={i} className="pop-in"><SpoonIcon /></span>
+              <button
+                key={`s${i}`}
+                type="button"
+                tabIndex={-1}
+                aria-label="Grab this spoon"
+                disabled={!inHand || !live || haveSpoon || dealerAway}
+                onClick={grab}
+                className="pop-in touch-manipulation rounded-xl px-1 transition-transform enabled:hover:-translate-y-1 enabled:active:scale-90 disabled:cursor-default"
+              >
+                <SpoonIcon />
+              </button>
             ) : (
-              <span key={i} className="flex h-14 w-8 flex-col items-center justify-end opacity-90" title={`${name(holder)} has it`}>
-                <Sprite sprite={seats[holder].sprite} color={seats[holder].color} size={26} />
+              <span key={`h${i}`} className="relative flex h-[52px] w-9 flex-col items-center justify-end" title={`${name(holder)} has it`}>
+                <span className="cm-grab absolute left-1/2 top-0 -translate-x-1/2"><SpoonIcon small /></span>
+                <span className="pop-in"><Sprite sprite={seats[holder].sprite} color={seats[holder].color} size={26} /></span>
               </span>
             );
           })}
@@ -211,12 +229,15 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
         <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{note?.text ?? prompt}</p>
         {inHand && live && (
           <button
-            className={`btn ${state.grabbed.length && !haveSpoon ? "btn-primary animate-pulse" : "btn-secondary"} px-8 text-lg`}
+            className={`btn ${urgent ? "btn-primary animate-pulse max-sm:fixed max-sm:inset-x-4 max-sm:bottom-4 max-sm:z-30 max-sm:py-4 max-sm:text-2xl" : "btn-secondary"} touch-manipulation px-8 text-lg`}
             disabled={haveSpoon || state.checking !== null || dealerAway}
             onClick={grab}
           >
             {haveSpoon ? "Got one!" : "Grab a spoon"}
           </button>
+        )}
+        {longGone && (
+          <button className="btn btn-primary btn-small" onClick={() => sendMove({ t: "takeover", from: state.dealer })}>Deal again without {name(state.dealer)}</button>
         )}
         {gone.length > 0 && (
           <div className="flex flex-wrap justify-center gap-2">
@@ -231,10 +252,10 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             <div className="flex flex-col items-center gap-1">
               <span className="text-xs font-bold text-ink-soft">{c[0] === me ? "From the deck" : `From ${name(c[(c.indexOf(me) - 1 + c.length) % c.length])}`}</span>
               <div className="relative">
-                {front === null ? <CardHole size="lg" /> : frontFace ? <div key={front} className="pop-in"><CardFace face={frontFace} size="lg" /></div> : <CardBack size="lg" />}
+                {front === null ? <CardHole size="lg" /> : <div key={front} className="cm-from-left">{frontFace ? <div className="cm-flip"><CardFace face={frontFace} size="lg" /></div> : <CardBack size="lg" />}</div>}
                 {waiting > 1 && <span className="absolute -right-2 -top-2 rounded-full border-2 border-ink bg-paper px-1.5 text-xs font-extrabold tabular-nums">{c[0] === me ? waiting : `+${waiting - 1}`}</span>}
               </div>
-              <button className="btn btn-primary btn-small" disabled={!canPass} onClick={() => front !== null && pass(front)}>
+              <button className="btn btn-primary btn-small touch-manipulation" disabled={!canPass} onClick={() => front !== null && pass(front)}>
                 Pass it on →
               </button>
             </div>
@@ -243,16 +264,18 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
               <div className="flex gap-1.5 sm:gap-2">
                 {myIds.map((id, i) => {
                   const face = myFaces[i];
+                  const a = arrival(id);
                   return (
                     <button
                       key={id}
+                      style={a.style}
                       type="button"
                       disabled={!canPass}
                       onClick={() => pass(id)}
                       aria-label={face ? `Swap out ${faceLabel(face)}` : "Card"}
-                      className={`relative transition-transform duration-150 ${canPass ? "cursor-pointer hover:-translate-y-1.5" : ""}`}
+                      className={`relative touch-manipulation transition-transform duration-150 ${a.className} ${canPass ? "cursor-pointer hover:-translate-y-1.5 active:translate-y-0.5" : ""} ${fourKind ? "-translate-y-1.5" : ""}`}
                     >
-                      {face ? <div key={id} className="pop-in"><CardFace face={face} size="lg" /></div> : <CardBack size="lg" />}
+                      {face ? <div className="cm-flip"><CardFace face={face} size="lg" /></div> : <CardBack size="lg" />}
                       <span className="absolute bottom-1 right-1.5 hidden text-[0.6rem] font-extrabold text-ink-soft sm:block">{i + 1}</span>
                     </button>
                   );
@@ -267,6 +290,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {state.mode !== "one" && (
         <div className="flex flex-wrap justify-center gap-2 text-xs font-bold text-ink-soft">
           Hand {state.hand} · {state.mode === "knockout" ? "lose a hand and you're out" : `spell ${LETTERS} and you're out`}
+          {me !== null && lettersOf(me) && <Tag tone="berry">You: {lettersOf(me)}</Tag>}
         </div>
       )}
 
@@ -294,8 +318,9 @@ function describe(e: Ev, name: (s: number) => string, s: State): string {
     case "nope": return `${name(e.by)} reached for a spoon… false alarm.`;
     case "lose":
       if (s.mode === "letters") return `${name(e.seat)} missed out: ${LETTERS.slice(0, e.letters)}${e.out ? ". Out!" : ""}`;
-      return `${name(e.seat)} missed out on a spoon${e.out && s.mode === "knockout" ? " and is out" : ""}.`;
+      return `${name(e.seat)} missed out on a spoon${e.out && s.mode === "knockout" ? (name(e.seat) === "You" ? " and are out" : " and is out") : ""}.`;
     case "refill": return "The discards became a new deck.";
     case "drop": return `${name(e.seat)} left the game.`;
+    case "redeal": return `${name(e.seat)} dealt the hand again.`;
   }
 }
