@@ -36,7 +36,7 @@ export function StatusScreen({ kind, detail, onRetry, retryLabel = "Try again" }
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center px-5 text-center">
+    <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center px-5 text-center">
       <div className="card pop-in flex w-full flex-col items-center gap-3 p-8">
         <Sprite sprite={c.sprite} color={c.color} size={96} bounce />
         <h1 className="font-display text-3xl font-semibold">{c.title}</h1>
@@ -60,6 +60,6 @@ export function StatusScreen({ kind, detail, onRetry, retryLabel = "Try again" }
           </div>
         )}
       </div>
-    </main>
+    </div>
   );
 }
