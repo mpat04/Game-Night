@@ -55,7 +55,7 @@ export function Fan({ count, max = 9 }: { count: number; max?: number }) {
               <div key={i} className={i ? "-ml-5 sm:-ml-7" : ""}><CardBack size="xs" /></div>
             ))}
           </div>
-          <b className="ml-1.5 rounded-full border-2 border-ink bg-paper px-1.5 text-xs tabular-nums">{count}</b>
+          <b key={count} className="cm-bump ml-1.5 rounded-full border-2 border-ink bg-paper px-1.5 text-xs tabular-nums">{count}</b>
         </>
       )}
     </div>

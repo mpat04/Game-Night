@@ -22,7 +22,8 @@ export type Ev =
   | { k: "book"; by: number; rank: string }
   | { k: "draw"; by: number }
   | { k: "empty"; by: number }
-  | { k: "drop"; seat: number };
+  | { k: "drop"; seat: number }
+  | { k: "redeal"; seat: number };
 
 export type State = HiddenTable & {
   rules: Rules;
@@ -54,6 +55,8 @@ export type Move =
   | { t: "ask"; to: number; rank: string }
   | { t: "draw" }
   | { t: "drop"; seat: number }
+  /** The dealer's device is gone for good: a fresh deal with me holding the deck. */
+  | { t: "takeover"; from: number }
   | Answer
   | { t: "books"; sets: { seat: number; ids: number[]; faces: Face[] }[] }
   | { t: "bot"; seat: number; move: Move };
@@ -66,13 +69,18 @@ export function rulesOf(settings: Settings, players: number): Rules {
   return { handSize: hs === 7 ? 7 : 5, wish: settings.wish !== false };
 }
 
+function dealCards(rules: Rules, out: boolean[]) {
+  const draw = Array.from({ length: 52 }, (_, i) => i);
+  const hands: number[][] = out.map(() => []);
+  for (let c = 0; c < rules.handSize; c++) out.forEach((o, p) => { if (!o) hands[p].push(draw.pop()!); });
+  return { draw, hands };
+}
+
 export function init(ctx: InitContext<Seat[]>): State {
   const players = seatPlayers(ctx.players, Number(ctx.settings.bots) || 0, MAX_SEATS);
   const n = players.length;
   const rules = rulesOf(ctx.settings, n);
-  const draw = Array.from({ length: 52 }, (_, i) => i);
-  const hands: number[][] = players.map(() => []);
-  for (let c = 0; c < rules.handSize; c++) for (let p = 0; p < n; p++) hands[p].push(draw.pop()!);
+  const { draw, hands } = dealCards(rules, players.map(() => false));
   const s: State = {
     players,
     dealer: 0,
@@ -202,10 +210,11 @@ export function apply(prev: State, move: Move, by: string): State | null {
           nextTurn(s, p.by);
         } else {
           s.hands[p.by] = [...s.hands[p.by], id];
-          const hit = typeof move.wish === "string" && rankOf(move.wish) === p.rank;
+          // The fished card is only shown when it earns another turn.
+          const hit = s.rules.wish && typeof move.wish === "string" && rankOf(move.wish) === p.rank;
           if (hit) s.faces = { ...s.faces, [id]: move.wish! };
           log(s, { k: "fish", by: p.by, wish: hit, rank: hit ? p.rank : undefined });
-          if (!(hit && s.rules.wish)) nextTurn(s, p.by);
+          if (!hit) nextTurn(s, p.by);
         }
       }
       syncGrants(s);
@@ -235,6 +244,21 @@ export function apply(prev: State, move: Move, by: string): State | null {
       s.hands[me] = [...s.hands[me], s.draw.pop()!];
       log(s, { k: "draw", by: me });
       syncGrants(s);
+      return s;
+    }
+    case "takeover": {
+      if (s.phase === "over" || move.from !== s.dealer || me === s.dealer || s.out[me] || isBot(by)) return null;
+      s.out[s.dealer] = true;
+      log(s, { k: "drop", seat: s.dealer });
+      const { draw, hands } = dealCards(s.rules, s.out);
+      Object.assign(s, {
+        dealer: me, deal: s.deal + 1, faces: {}, reshuffles: [], draw, hands, books: [],
+        pending: null, shown: s.players.map(() => []), phase: "setup",
+      } satisfies Partial<State>);
+      log(s, { k: "redeal", seat: me });
+      syncGrants(s);
+      maybeStart(s);
+      if (s.phase === "play" && s.out[s.turn]) nextTurn(s, s.turn);
       return s;
     }
     case "drop": {
@@ -276,7 +300,7 @@ export function answerFor(s: State, faceOf: (id: number) => Face | null): Answer
   const top = s.draw[s.draw.length - 1];
   const f = top === undefined ? null : faceOf(top);
   if (top !== undefined && !f) return null;
-  return f && rankOf(f) === p.rank ? { t: "answer", give, faces, wish: f } : { t: "answer", give, faces };
+  return s.rules.wish && f && rankOf(f) === p.rank ? { t: "answer", give, faces, wish: f } : { t: "answer", give, faces };
 }
 
 /** Any four-of-a-kinds sitting in hands, ready to lay down. */
