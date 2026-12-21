@@ -34,11 +34,15 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   return (
     <main key={session.id} className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pb-8 pt-3 sm:gap-4 sm:px-4 sm:pt-5">
       <header className="flex items-center gap-2">
-        <h1 className="min-w-0 truncate font-display text-2xl font-bold sm:text-3xl">{game.name}</h1>
-        <span key={session.round} className="pop-in shrink-0 rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold">
-          {session.bestOf === 1 ? "One game" : `Round ${session.round} · best of ${session.bestOf}`}
-        </span>
-        {mySeat === null && <span className="shrink-0 rounded-full border-2 border-ink bg-sky-soft px-2 text-xs font-extrabold">Watching</span>}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
+          <h1 className="min-w-0 truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{game.name}</h1>
+          <span className="flex shrink-0 gap-1.5">
+            <span key={session.round} className="pop-in rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold">
+              {session.bestOf === 1 ? "One game" : `Round ${session.round} · best of ${session.bestOf}`}
+            </span>
+            {mySeat === null && <span className="rounded-full border-2 border-ink bg-sky-soft px-2 text-xs font-extrabold">Watching</span>}
+          </span>
+        </div>
         <StageMenu
           isHost={isHost}
           onRestart={actions.rematch}
@@ -162,7 +166,7 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
   if (!items.length) return null;
 
   return (
-    <div ref={box} className="relative ml-auto shrink-0">
+    <div ref={box} className="relative shrink-0">
       <button
         className="btn btn-secondary btn-small min-h-11"
         onClick={() => { setOpen((o) => !o); setArm(null); }}

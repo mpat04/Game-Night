@@ -43,6 +43,12 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     window.scrollTo({ top: 0 });
   }, [inGame]);
 
+  // A match starting uses up everyone's "ready", so the lobby is fresh afterwards.
+  const setReady = actions.setReady;
+  useEffect(() => {
+    if (inGame) void setReady(false);
+  }, [inGame, setReady]);
+
   // Laptop shortcut: R toggles ready while in the lobby.
   const pickerOpen = showGames && isHost;
   useEffect(() => {

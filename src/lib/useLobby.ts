@@ -241,6 +241,7 @@ export function useLobby(code: string) {
   const actions = {
     join: (p: Profile) => join(p),
     toggleReady: () => updateMe({ ready: !meRef.current?.ready }),
+    setReady: (ready: boolean) => (meRef.current && meRef.current.ready !== ready ? updateMe({ ready }) : undefined),
     setLocked: (locked: boolean) => hostAction((id) => backend.setLocked(code, id, locked)),
     kick: async (target: string) => {
       const r = await hostAction((id) => backend.kick(code, id, target));

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import { defaultSettings, GAMES, getGame, playerRange, type AnyGame } from "@/games/registry";
 import { BEST_OF_OPTIONS } from "@/games/session";
@@ -46,6 +46,12 @@ export function GamePicker({ players, myId, initialGame, inGame = false, onBrows
 }) {
   const [gameId, setGameId] = useState<string | null>(initialGame ?? null);
   const game = gameId ? getGame(gameId) ?? null : null;
+  const scroller = useRef<HTMLDivElement>(null);
+
+  // Each screen (catalog or a game's setup) starts at the top.
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: 0 });
+  }, [gameId]);
 
   useEffect(() => {
     onBrowse(gameId ?? "catalog");
@@ -63,7 +69,7 @@ export function GamePicker({ players, myId, initialGame, inGame = false, onBrows
   }, [gameId, onClose]);
 
   return (
-    <div className="sheet-in fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-cream" role="dialog" aria-modal="true" aria-label="Choose a game"
+    <div ref={scroller} className="sheet-in fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-cream" role="dialog" aria-modal="true" aria-label="Choose a game"
       style={{ backgroundImage: "radial-gradient(#f1e2cf 1.2px, transparent 1.2px)", backgroundSize: "22px 22px" }}>
       <div className="mx-auto flex min-h-dvh max-w-4xl flex-col gap-5 px-4 pb-32 pt-5 sm:pt-8">
         <div className="flex items-center gap-3">
