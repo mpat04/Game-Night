@@ -1,5 +1,7 @@
 import type { Seat, Settings } from "./types";
 
+export type RoundResult = string | string[] | null;
+
 export type MoveEnvelope = { id: string; by: string; move: unknown };
 
 /** One match between two players. The host owns its lifecycle; players add moves. */
@@ -15,8 +17,8 @@ export type GameSession = {
   seed: number;
   /** Seat index that goes first this round. */
   first: number;
-  /** Winner playerId (or null for a draw) of each finished round. */
-  results: (string | null)[];
+  /** Winner playerId, a winning team's playerIds, or null for a draw, of each finished round. */
+  results: RoundResult[];
   moves: MoveEnvelope[];
   status: "playing" | "ended";
 };
@@ -48,8 +50,8 @@ export function isNewer(incoming: GameSession, current: GameSession | null) {
 
 export const BEST_OF_OPTIONS = [1, 3, 5] as const;
 
-export function tally(results: (string | null)[], seats: Seat[]) {
-  return seats.map((s) => results.filter((w) => w === s.playerId).length);
+export function tally(results: RoundResult[], seats: Seat[]) {
+  return seats.map((s) => results.filter((w) => (Array.isArray(w) ? w.includes(s.playerId) : w === s.playerId)).length);
 }
 
 /** The match winner: someone nobody can catch any more, or the sole leader once all rounds are played. */
