@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import { getColor } from "@/lib/colors";
 import { refereeOf } from "../shared/referee";
@@ -20,7 +20,19 @@ const CSS = `
 .ip-shake { animation: ip-shake .35s ease-in-out; }
 @keyframes ip-in { 0%{transform:translateY(6px); opacity:0} 100%{transform:none; opacity:1} }
 .ip-in { animation: ip-in .25s ease-out both; }
-@media (prefers-reduced-motion: reduce) { .ip-shake,.ip-in { animation: none; } }
+@keyframes ip-flip { 0%{transform:perspective(700px) rotateY(80deg); opacity:.2} 100%{transform:perspective(700px) rotateY(0); opacity:1} }
+.ip-flip { animation: ip-flip .22s cubic-bezier(.2,.8,.3,1) both; }
+@keyframes ip-pop { 0%{transform:scale(.4); opacity:0} 70%{transform:scale(1.15); opacity:1} 100%{transform:scale(1)} }
+.ip-pop { animation: ip-pop .32s cubic-bezier(.2,.9,.3,1.3) both; }
+@keyframes ip-fade { from{opacity:0} to{opacity:1} }
+.ip-fade { animation: ip-fade .25s ease-out both; }
+@keyframes ip-bar { from{transform:scaleX(0)} to{transform:scaleX(1)} }
+.ip-bar { transform-origin: left; animation: ip-bar .4s ease-out both; }
+@keyframes ip-glow { 0%,100%{box-shadow:0 0 0 0 rgba(242,95,122,.0)} 50%{box-shadow:0 0 0 6px rgba(242,95,122,.35)} }
+.ip-glow { animation: ip-glow 1.2s ease-in-out infinite; }
+@keyframes ip-stamp { 0%{transform:scale(2.2) rotate(-14deg); opacity:0} 60%{transform:scale(.92) rotate(-6deg); opacity:1} 100%{transform:scale(1) rotate(-6deg)} }
+.ip-stamp { animation: ip-stamp .4s cubic-bezier(.2,.9,.3,1.2) both; }
+@media (prefers-reduced-motion: reduce) { .ip-shake,.ip-in,.ip-flip,.ip-pop,.ip-fade,.ip-bar,.ip-glow,.ip-stamp { animation: none; } }
 `;
 
 const seatOf = (seats: Seat[], id: string) => seats.find((s) => s.playerId === id);
@@ -32,6 +44,16 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
   const playing = mySeat !== null;
   const speaker = speakerOf(state);
   const referee = refereeOf(seats, online);
+
+  // ---- vote reveal: play it once when the vote closes in front of us ----------
+  const [drama, setDrama] = useState(false);
+  const closeDrama = useCallback(() => setDrama(false), []);
+  const [seenPhase, setSeenPhase] = useState(state.phase);
+  if (seenPhase !== state.phase) {
+    setSeenPhase(state.phase);
+    if (seenPhase === "vote" && (state.phase === "guess" || state.phase === "done")) setDrama(true);
+    if (seenPhase === "guess") setDrama(false);
+  }
 
   // ---- referee moves past players who dropped out -------------------------
   const stuck = blockedBy(state).filter((id) => !online.includes(id));
@@ -88,6 +110,8 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
         )}
       </div>
 
+      {drama && <VoteDrama state={state} seats={seats} myId={myId} onClose={closeDrama} />}
+
       <div className="flex flex-col gap-3">
         <Table state={state} seats={seats} myId={myId} online={online} />
         {(state.clueMode === "typed" || state.clues.some((c) => c.skipped)) && state.clues.length > 0 && (
@@ -136,6 +160,7 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
       className="card relative flex min-h-[150px] w-full touch-none select-none flex-col items-center justify-center gap-1 p-4 text-center sm:min-h-[180px]"
       style={{ background: open ? (secret.imposter ? "#ffd6dc" : "#d8f5e9") : "#efe3f7", WebkitTouchCallout: "none" }}
     >
+      <span key={open ? "open" : "shut"} className="ip-flip flex flex-col items-center gap-1">
       {open ? (
         secret.imposter ? (
           <>
@@ -161,6 +186,7 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
           <span className="text-sm font-semibold text-ink-soft">Keep your screen hidden from the others</span>
         </>
       )}
+      </span>
     </button>
   );
 }
@@ -331,12 +357,107 @@ function Reveal({ state, seats, myId }: { state: State; seats: Seat[]; myId: str
       {Object.keys(tally).length > 0 && (
         <div className="flex flex-wrap justify-center gap-1.5 text-xs font-bold">
           {Object.entries(tally).sort((a, b) => b[1] - a[1]).map(([id, n]) => (
-            <span key={id} className="rounded-full border-2 border-ink px-2 py-0.5" style={{ background: tint(seatOf(seats, id), 30) }}>
+            <span key={id} className="flex items-center gap-1 rounded-full border-2 border-ink py-0.5 pl-2 pr-1" style={{ background: tint(seatOf(seats, id), 30) }}
+              title={`Voted by ${votersOf(state, id).map((v) => nameOf(seats, v, myId)).join(", ")}`}>
               {nameOf(seats, id, myId)}: {n} vote{n === 1 ? "" : "s"}
+              <span className="flex -space-x-1.5">
+                {votersOf(state, id).map((v) => {
+                  const vs = seatOf(seats, v);
+                  return vs ? <Sprite key={v} sprite={vs.sprite} color={vs.color} size={16} /> : null;
+                })}
+              </span>
             </span>
           ))}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Who voted for `target`, in table order. */
+function votersOf(state: State, target: string) {
+  return state.order.filter((p) => state.votes[p] === target);
+}
+
+/** Full-screen, skippable vote count: votes pop in one by one, then the verdict, then the truth. */
+function VoteDrama({ state, seats, myId, onClose }: { state: State; seats: Seat[]; myId: string; onClose: () => void }) {
+  const { tally } = count(state.votes);
+  const targets = Object.keys(tally).sort((a, b) => tally[b] - tally[a] || state.order.indexOf(a) - state.order.indexOf(b));
+  const STEP = 320;
+  // Votes land in table order, whichever row they belong to.
+  const landing = new Map(state.order.filter((p) => p in state.votes).map((p, i) => [p, 500 + i * STEP]));
+  const votesDone = 500 + landing.size * STEP + 300;
+  const [stage, setStage] = useState(0);
+  useEffect(() => {
+    const ts = [
+      setTimeout(() => setStage(1), votesDone),
+      setTimeout(() => setStage(2), votesDone + 1300),
+      setTimeout(onClose, votesDone + 3600),
+    ];
+    return () => ts.forEach(clearTimeout);
+  }, [votesDone, onClose]);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape" || e.key === "Enter" || e.key === " ") onClose(); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+
+  const ej = state.ejected;
+  const caught = ej !== null && ej === state.imposter;
+  const imp = seatOf(seats, state.imposter);
+  const max = Math.max(1, ...Object.values(tally));
+  return (
+    <div className="ip-fade fixed inset-0 z-40 grid place-items-center bg-ink/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Vote results" onClick={onClose}>
+      <div className="card ip-pop flex w-full max-w-sm flex-col gap-3 p-5 text-center" onClick={(e) => e.stopPropagation()}>
+        <h2 className="font-display text-2xl font-bold">The votes are in…</h2>
+        <div className="flex flex-col gap-2">
+          {targets.map((id) => {
+            const s = seatOf(seats, id);
+            const out = stage >= 1 && id === ej;
+            return (
+              <div key={id} className={`relative flex items-center gap-2 overflow-hidden rounded-xl border-[3px] px-2 py-1 transition-colors ${out ? "border-ink" : "border-transparent"}`}
+                style={{ background: tint(s, out ? 40 : 14) }}>
+                <span className="ip-bar absolute inset-y-0 left-0 -z-0 opacity-30" aria-hidden
+                  style={{ width: `${(tally[id] / max) * 100}%`, background: s ? getColor(s.color).hex : "#ccc", animationDelay: `${Math.max(...votersOf(state, id).map((v) => landing.get(v) ?? 0))}ms` }} />
+                {s && <Sprite sprite={s.sprite} color={s.color} size={30} bounce={out} className="relative" />}
+                <span className="relative w-16 truncate text-left font-display font-semibold">{nameOf(seats, id, myId)}</span>
+                <span className="relative flex flex-1 flex-wrap gap-0.5">
+                  {votersOf(state, id).map((v) => {
+                    const vs = seatOf(seats, v);
+                    return vs ? (
+                      <span key={v} className="ip-pop" style={{ animationDelay: `${landing.get(v)}ms` }} title={nameOf(seats, v, myId)}>
+                        <Sprite sprite={vs.sprite} color={vs.color} size={22} />
+                      </span>
+                    ) : null;
+                  })}
+                </span>
+                {out && <span className="ip-stamp relative rounded-md border-2 border-ink bg-paper px-1.5 text-xs font-extrabold uppercase">Out</span>}
+              </div>
+            );
+          })}
+        </div>
+        <div className="flex min-h-[84px] flex-col items-center justify-center gap-1" aria-live="polite">
+          {stage >= 1 && (
+            <p className="ip-in font-display text-xl font-bold">
+              {ej ? <>{nameOf(seats, ej, myId)} {ej === myId ? "are" : "is"} voted out…</> : "It's a tie! Nobody is voted out."}
+            </p>
+          )}
+          {stage >= 2 && (ej ? (
+            <span className={`ip-stamp rounded-xl border-[3px] border-ink px-3 py-1 font-display text-2xl font-bold ${caught ? "bg-berry text-white" : "bg-mintbg"}`}>
+              {caught ? "The imposter!" : "Innocent!"}
+            </span>
+          ) : null)}
+          {stage >= 2 && !caught && imp && (
+            <p className="ip-in flex items-center gap-1.5 font-semibold text-ink-soft">
+              The imposter was <Sprite sprite={imp.sprite} color={imp.color} size={22} /> <b className="text-ink">{nameOf(seats, imp.playerId, myId)}</b>
+            </p>
+          )}
+          {stage >= 2 && caught && state.phase === "guess" && (
+            <p className="ip-in font-semibold text-ink-soft">One last guess at the word…</p>
+          )}
+        </div>
+        <button className="text-sm font-bold text-ink-soft underline" onClick={onClose}>Skip</button>
+      </div>
     </div>
   );
 }
