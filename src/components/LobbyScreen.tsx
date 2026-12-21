@@ -10,7 +10,11 @@ export function LobbyScreen({ code }: { code: string }) {
   const { phase, actions } = lobby;
 
   if (phase === "loading") return <StatusScreen kind="loading" />;
-  if (phase === "not_found" || phase === "locked" || phase === "kicked" || phase === "left")
+  if (phase === "left")
+    return <StatusScreen kind="left" onRetry={() => window.location.reload()} retryLabel="Rejoin this lobby" />;
+  if (phase === "locked")
+    return <StatusScreen kind="locked" onRetry={() => window.location.reload()} retryLabel="Check again" />;
+  if (phase === "not_found" || phase === "kicked")
     return <StatusScreen kind={phase} />;
   if (phase === "error")
     return <StatusScreen kind="error" detail={lobby.error} onRetry={() => window.location.reload()} />;

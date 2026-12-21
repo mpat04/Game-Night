@@ -63,7 +63,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
         <section className="flex flex-wrap justify-center gap-1.5" aria-label="Players">
           {seats.map((s, i) => (
             <SeatChip key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
-              isMe={s.playerId === myId} online={online(s.playerId)} />
+              isMe={s.playerId === myId} online={online(s.playerId)} turn={turn === s.playerId} />
           ))}
         </section>
       )}
@@ -232,14 +232,15 @@ function names(seats: Seat[]) {
   return n.length <= 1 ? n.join("") : `${n.slice(0, -1).join(", ")} and ${n[n.length - 1]}`;
 }
 
-function SeatChip({ seat, wins, showWins, isMe, online }: { seat: Seat; wins: number; showWins: boolean; isMe: boolean; online: boolean }) {
+function SeatChip({ seat, wins, showWins, isMe, online, turn }: { seat: Seat; wins: number; showWins: boolean; isMe: boolean; online: boolean; turn: boolean }) {
   const hex = getColor(seat.color).hex;
   return (
     <span
-      className={`flex items-center gap-1 rounded-full border-[3px] py-0.5 pl-0.5 pr-2.5 font-display text-sm font-semibold ${isMe ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line"}`}
-      style={{ background: `color-mix(in srgb, ${hex} ${isMe ? 34 : 16}%, var(--color-paper))` }}
+      className={`flex items-center gap-1 rounded-full border-[3px] py-0.5 pl-0.5 pr-2.5 font-display text-sm font-semibold transition-transform duration-200 ${isMe || turn ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line"} ${turn ? "-translate-y-0.5 ring-[3px]" : ""}`}
+      style={{ background: `color-mix(in srgb, ${hex} ${isMe || turn ? 34 : 16}%, var(--color-paper))`, ["--tw-ring-color" as string]: hex }}
+      title={turn ? `${isMe ? "Your" : `${seat.nickname}'s`} turn` : undefined}
     >
-      <Sprite sprite={seat.sprite} color={seat.color} size={26} className={online ? "" : "opacity-40 grayscale"} />
+      <Sprite sprite={seat.sprite} color={seat.color} size={26} bounce={turn} className={online ? "" : "opacity-40 grayscale"} />
       <span className="max-w-[7rem] truncate">{isMe ? "You" : seat.nickname}</span>
       {showWins && <b className="ml-0.5 tabular-nums">{wins}</b>}
     </span>
@@ -274,7 +275,8 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
 }) {
   const [hidden, setHidden] = useState(false);
   const roundWinner = seats.find((s) => s.playerId === winner) ?? null;
-  const star = matchOver ? champion ?? roundWinner : roundWinner;
+  // A tied match has no star, even if someone took the last round.
+  const star = matchOver && bestOf > 1 ? champion : roundWinner;
   const iAmIn = seats.some((s) => s.playerId === myId);
   const title = headline && !(matchOver && bestOf > 1) ? headline : matchOver && bestOf > 1
     ? champion ? (champion.playerId === myId ? "You win the match!" : `${champion.nickname} wins the match!`) : "Match tied!"
@@ -283,7 +285,8 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
   const scoreLine = duel
     ? `${seats[0].nickname} ${wins[0]} – ${wins[1]} ${seats[1].nickname}`
     : seats.map((s, i) => ({ s, w: wins[i] })).sort((a, b) => b.w - a.w).map(({ s, w }) => `${s.nickname} ${w}`).join(" · ");
-  const sub = matchOver && bestOf > 1 ? (duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`) : reason;
+  const last = roundWinner ? `${roundWinner.playerId === myId ? "You" : roundWinner.nickname} took the last round.` : "The last round was a draw.";
+  const sub = matchOver && bestOf > 1 ? `${duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`}${champion ? "" : `. ${last}`}` : reason;
 
   // Celebrate when I won (the round, or the whole match).
   const iWon = !!star && (star.playerId === myId || (matchOver && champion?.playerId === myId));

@@ -210,7 +210,7 @@ function GameSetup({ game, players, myId, onStart }: {
             {present.length < min ? `Pick ${min - present.length} more ${min - present.length === 1 ? "player" : "players"} to start.` : `Too many players: ${max} at most.`}
           </p>
         )}
-        <button className="btn btn-primary sticky bottom-3 z-10 w-full" disabled={!ok} onClick={start}>
+        <button className={`btn btn-primary z-10 w-full ${ok ? "sticky bottom-3" : ""}`} disabled={!ok} onClick={start}>
           Start {game.name}{party && ok ? (present.length === 1 ? " · solo" : ` · ${present.length} players`) : ""}
         </button>
       </section>
