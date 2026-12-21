@@ -78,7 +78,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   );
 
   const toastLayer = (
-    <div className="pointer-events-none fixed inset-x-0 bottom-28 z-40 flex flex-col items-center gap-2 sm:bottom-6" aria-live="polite">
+    <div className={`pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 ${inGame ? "top-16 sm:top-5" : "bottom-28 sm:bottom-auto sm:top-5"}`} aria-live="polite">
       {toasts.map((t) => (
         <div key={t.id} className="toast-in flex items-center gap-2 rounded-full border-[3px] border-ink bg-paper py-1 pl-1 pr-4 font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
           <Sprite sprite={t.sprite} color={t.color} size={28} />
