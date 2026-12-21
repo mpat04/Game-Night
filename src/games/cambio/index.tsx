@@ -1,6 +1,7 @@
 import type { GameDefinition, Seat } from "../types";
 import { Thumbnail } from "./art";
 import { Board } from "./Board";
+import { botSeats, CARD_DROP_NOTE } from "../shared/cards/seats";
 import { apply, init, outcome, turnOf, type Move, type State } from "./logic";
 
 export const cambio: GameDefinition<State, Move, Seat[]> = {
@@ -74,6 +75,8 @@ export const cambio: GameDefinition<State, Move, Seat[]> = {
   init,
   apply,
   outcome,
+  extraSeats: botSeats,
+  dropNote: CARD_DROP_NOTE,
   turnOf,
   Board,
   Thumbnail,

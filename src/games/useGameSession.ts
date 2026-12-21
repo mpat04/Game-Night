@@ -166,12 +166,15 @@ export function useGameSession(code: string, lobby: LobbyLike) {
 
   const score = useMemo(() => {
     if (!active) return null;
+    // Everyone who can win a round: the seated players, then any computer players.
+    const extras = game?.extraSeats && state ? game.extraSeats(state, active.seats) : [];
+    const table: Seat[] = [...active.seats, ...extras.filter((e) => !active.seats.some((s) => s.playerId === e.playerId))];
     const results = outcome ? [...active.results, outcome.winners ?? outcome.winner] : active.results;
-    const wins = tally(results, active.seats);
+    const wins = tally(results, table);
     const roundsLeft = active.bestOf - results.length;
-    const champ = champion(wins, active.seats, roundsLeft);
-    return { wins, matchOver: !!champ || roundsLeft <= 0, champion: champ };
-  }, [active, outcome]);
+    const champ = champion(wins, table, roundsLeft);
+    return { wins, table, matchOver: !!champ || roundsLeft <= 0, champion: champ };
+  }, [active, game, state, outcome]);
 
   // ---- actions -------------------------------------------------------------
 
@@ -215,10 +218,15 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     });
   }, [hostSend]);
 
-  const rematch = useCallback(() => {
+  /** Same game and settings, fresh match. `present` drops seats whose players have left the lobby. */
+  const rematch = useCallback((present?: string[]) => {
     const cur = sessionRef.current;
     if (!cur) return;
-    start(cur.gameId, cur.settings, cur.bestOf, cur.seats);
+    const g = getGame(cur.gameId);
+    const min = g?.players?.min ?? 2;
+    const here = present ? cur.seats.filter((s) => present.includes(s.playerId)) : cur.seats;
+    const seats = here.length >= min ? here : cur.seats;
+    start(cur.gameId, cur.settings, seats.length === 1 ? 1 : cur.bestOf, seats);
   }, [start]);
 
   const end = useCallback(() => {

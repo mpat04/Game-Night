@@ -8,6 +8,7 @@ import { faceLabel, POWER_TEXT, valueOf, type Face } from "./cards";
 import { CardBack, CardFace, CardHole, type CardSize } from "./art";
 import { botSeat, cardsIn, handTotal, HAND, isBot, standings, targetable, topOf, type Ev, type Move, type State } from "./logic";
 import { useBots } from "./useBots";
+import { useLater } from "../shared/cards/motion";
 import { useSecrets } from "./useSecrets";
 
 type Props = BoardProps<State, Move, Seat[]>;
@@ -57,6 +58,8 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const dealerSeat = state.dealer;
   const dealerAway = !isOnline(dealerSeat) && state.phase !== "over";
   const over = state.phase === "over";
+  // The dealer's device has been gone a while: anyone still in can shuffle a fresh deck and deal again.
+  const longGone = useLater(dealerAway && me !== null && !amOut && me !== dealerSeat ? `${dealerSeat}:${state.deal ?? 0}` : null, 8000);
 
   // Re-render while a private peek is showing, so it flips back on time.
   const latestPeek = Math.max(0, ...Object.values(known).map((k) => k.at));
@@ -299,7 +302,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (broken) return "This browser can't keep cards secret here. Open Game Night over https.";
     if (over) return "Round over. Every card is face up.";
     if (state.phase === "final") return "Revealing every hand…";
-    if (dealerAway) return `Waiting for ${name(dealerSeat)}: their device holds the deck.`;
+    if (dealerAway) return `Waiting for ${name(dealerSeat)}: their device holds the deck.${longGone ? " Or deal again without them." : ""}`;
     if (state.phase === "setup") {
       if (me === null || amOut) return "Everyone is memorising their two near cards…";
       if (!keyReady) return "Shuffling and dealing…";
@@ -375,6 +378,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const gone = (state.phase === "setup" || play) && me !== null && !amOut
     ? state.players.map((_, i) => i).filter((i) => i !== me && i !== dealerSeat && !state.out[i] && !isOnline(i) && !isBot(state.players[i]))
     : [];
+  if (longGone) buttons.push(<button key="takeover" className="btn btn-primary btn-small" onClick={() => sendMove({ t: "takeover", from: dealerSeat })}>Deal again without {name(dealerSeat)}</button>);
   for (const g of gone) buttons.push(<button key={`drop-${g}`} className="btn btn-secondary btn-small" onClick={() => sendMove({ t: "drop", seat: g })}>Continue without {name(g)}</button>);
 
   // ---- keyboard (laptops) ---------------------------------------------------------
@@ -656,6 +660,7 @@ function describe(e: Ev, name: (s: number) => string): string {
     case "give": return `${who} gave ${name(e.to)} a card.`;
     case "cambio": return e.auto ? `${who} ran out of cards: Cambio!` : `${who} called Cambio! Everyone else gets one last turn.`;
     case "drop": return `${name(e.seat)} left the round.`;
+    case "redeal": return `${name(e.seat)} shuffled a fresh deck and dealt again.`;
     case "reshuffle": return "The discards were shuffled into a new deck.";
     case "final": return e.why === "deck" ? "The deck ran out. Count them up!" : e.why === "alone" ? "Not enough players left. Count them up!" : "Final turns done. Count them up!";
   }

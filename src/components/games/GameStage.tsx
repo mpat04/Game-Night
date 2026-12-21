@@ -20,13 +20,19 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   if (!session || !game || state === null || !score) return null;
 
   const seats = session.seats;
+  // The scoreboard also lists any computer players, so their round wins show.
+  const table = score.table;
   const found = seats.findIndex((s) => s.playerId === myId);
   const mySeat = found < 0 ? null : found;
-  const online = (id: string) => players.some((p) => p.playerId === id);
+  const seated = (id: string) => seats.some((s) => s.playerId === id);
+  const online = (id: string) => !seated(id) || players.some((p) => p.playerId === id);
   const onlineIds = seats.filter((s) => online(s.playerId)).map((s) => s.playerId);
   const others = seats.filter((s) => s.playerId !== myId);
   const dropped = mySeat === null ? [] : others.filter((s) => !online(s.playerId));
-  const duel = seats.length === 2;
+  const duel = seats.length === 2 && table.length === 2;
+  const dropNote = game.dropNote ?? (duel ? "Waiting for them to come back…" : "The game goes on without them.");
+  const presentIds = players.map((p) => p.playerId);
+  const rematch = () => actions.rematch(presentIds);
   const turn = !outcome && game.turnOf ? game.turnOf(state) : null;
   const watchers = players.filter((p) => !seats.some((s) => s.playerId === p.playerId));
   const Board = game.Board;
@@ -45,23 +51,23 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
         </div>
         <StageMenu
           isHost={isHost}
-          onRestart={actions.rematch}
+          onRestart={rematch}
           onChangeGame={onChangeGame}
           onEnd={actions.end}
           onLeave={onLeave}
         />
       </header>
 
-      {duel ? (
+      {table.length === 2 ? (
         <section className="grid grid-cols-2 gap-2 sm:gap-3">
-          {seats.map((s, i) => (
+          {table.map((s, i) => (
             <SeatCard key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
               isMe={s.playerId === myId} turn={turn === s.playerId} online={online(s.playerId)} align={i === 0 ? "left" : "right"} />
           ))}
         </section>
       ) : (
         <section className="flex flex-wrap justify-center gap-1.5" aria-label="Players">
-          {seats.map((s, i) => (
+          {table.map((s, i) => (
             <SeatChip key={s.playerId} seat={s} wins={score.wins[i]} showWins={session.bestOf > 1}
               isMe={s.playerId === myId} online={online(s.playerId)} turn={turn === s.playerId} />
           ))}
@@ -71,8 +77,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
       {dropped.length > 0 && !outcome && (
         <div className="toast-in flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-xl border-[3px] border-ink bg-butter px-3 py-2 text-center font-display font-semibold">
           <span>
-            {names(dropped)} dropped out.{" "}
-            {duel ? "Waiting for them to come back…" : "The race goes on without them."}
+            {names(dropped)} dropped out.{dropNote ? ` ${dropNote}` : ""}
           </span>
           {duel && (isHost ? (
             <button className="btn btn-secondary btn-small" onClick={actions.end}>Back to lobby</button>
@@ -116,7 +121,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
       {outcome && (
         <ResultCard
           key={`${session.id}:${session.round}`}
-          seats={seats}
+          seats={table}
           winner={outcome.winner}
           reason={outcome.reason}
           headline={outcome.headline}
@@ -127,7 +132,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           bestOf={session.bestOf}
           isHost={isHost}
           onNext={actions.nextRound}
-          onRematch={actions.rematch}
+          onRematch={rematch}
           onChangeGame={onChangeGame}
           onEnd={actions.end}
         />

@@ -27,3 +27,11 @@ export function tableSeats(players: string[], humanSeats: Seat[]): Seat[] {
   const taken = humanSeats.map((h) => h.color);
   return players.map((id) => humanSeats.find((h) => h.playerId === id) ?? botSeat(id, taken));
 }
+
+/** The computer players at the table, for `GameDefinition.extraSeats` (so their wins count in a match). */
+export function botSeats(state: { players: string[] }, humanSeats: Seat[]): Seat[] {
+  return tableSeats(state.players, humanSeats).filter((s) => isBot(s.playerId));
+}
+
+/** What the match screen says after "X dropped out." in a card game. */
+export const CARD_DROP_NOTE = "They can come back, or you can carry on without them.";

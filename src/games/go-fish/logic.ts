@@ -339,7 +339,7 @@ export function outcome(s: State): Outcome | null {
   if (top.length > 1) return { winner: null, reason: `Tied on ${books(best)}.` };
   const id = s.players[top[0]];
   const reason = players.length < 2 ? "Everyone else left." : `Most books: ${books(best)}.`;
-  if (isBot(id)) return { winner: null, reason, headline: `${botSeat(id, []).nickname.replace(" (bot)", "")} the bot wins!` };
+  if (isBot(id)) return { winner: id, reason, headline: `${botSeat(id, []).nickname.replace(" (bot)", "")} the bot wins!` };
   return { winner: id, reason };
 }
 
