@@ -1,31 +1,6 @@
-/** A plain standard deck. A face is a short code: rank then suit, e.g. "10H", "KS", "AD", or "JK" for a joker. */
-export type Face = string;
+import { isRed, rankOf, type Face } from "../shared/cards/deck";
 
-export const SUITS = ["S", "H", "D", "C"] as const;
-export const RANKS = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"] as const;
-export type Rank = (typeof RANKS)[number] | "JK";
-
-export const SUIT_SYMBOL: Record<string, string> = { S: "♠", H: "♥", D: "♦", C: "♣" };
-
-export function fullDeck(jokers: boolean): Face[] {
-  const out: Face[] = [];
-  for (const s of SUITS) for (const r of RANKS) out.push(r + s);
-  if (jokers) out.push("JK", "JK");
-  return out;
-}
-
-export function rankOf(face: Face): Rank {
-  return face === "JK" ? "JK" : (face.slice(0, -1) as Rank);
-}
-
-export function suitOf(face: Face): string | null {
-  return face === "JK" ? null : face.slice(-1);
-}
-
-export function isRed(face: Face) {
-  const s = suitOf(face);
-  return s === "H" || s === "D";
-}
+export { SUITS, RANKS, SUIT_SYMBOL, fullDeck, rankOf, suitOf, isRed, faceLabel, type Face, type Rank } from "../shared/cards/deck";
 
 /** Points a card is worth at the end of the round. Lower is better. */
 export function valueOf(face: Face, redKing: number): number {
@@ -48,11 +23,6 @@ export function powerOf(face: Face, variant: string): PowerKind | null {
   if (r === "Q") return variant === "queen" ? "look" : "blind";
   if (r === "K") return variant === "classic" && !isRed(face) ? "look" : null;
   return null;
-}
-
-export function faceLabel(face: Face) {
-  if (face === "JK") return "Joker";
-  return rankOf(face) + SUIT_SYMBOL[suitOf(face)!];
 }
 
 export const POWER_TEXT: Record<PowerKind, string> = {

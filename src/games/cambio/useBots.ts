@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 import { botGive, botStick, botTurn, type BotMemory } from "./bots";
 import { isBot, type Move, type State } from "./logic";
-import type { DealerDeck } from "./secret";
+import type { DealerDeck } from "../shared/cards/secret";
 
 /** On the dealer's device only: remember what each bot has been shown, and play their moves. */
 export function useBots({ state, deck, roundKey, moveCount, sendMove }: {

@@ -1,4 +1,5 @@
 import type { InitContext, Outcome, Seat, Settings } from "../types";
+import { botSeat, isBot } from "../shared/cards/seats";
 import { powerOf, rankOf, valueOf, fullDeck, type Face, type PowerKind } from "./cards";
 
 /*
@@ -111,17 +112,7 @@ export function rulesOf(settings: Settings): Rules {
 
 export const HAND = 4;
 export const MAX_SEATS = 8;
-export const isBot = (id: string) => id.startsWith("bot:");
-
-const BOT_NAMES = ["Pip", "Mochi", "Biscuit", "Juniper", "Waffles", "Clover", "Noodle"];
-const BOT_SPRITES = ["robot", "penguin", "mushroom", "octopus", "frog", "ghost", "dino"];
-/** Display info for a computer player. Colors avoid the humans' where possible. */
-export function botSeat(id: string, taken: string[]): Seat {
-  const i = Math.max(0, Number(id.slice(4)) - 1) % BOT_NAMES.length;
-  const colors = ["mint", "lavender", "tangerine", "sky", "lime", "bubblegum", "teal", "sunflower", "periwinkle", "orchid", "coral", "cocoa"];
-  const free = colors.filter((c) => !taken.includes(c));
-  return { playerId: id, nickname: `${BOT_NAMES[i]} (bot)`, color: (free.length ? free : colors)[i % (free.length || colors.length)], sprite: BOT_SPRITES[i] };
-}
+export { isBot, botSeat };
 
 export function init(ctx: InitContext<Seat[]>): State {
   const humans = ctx.players.slice(0, MAX_SEATS);
