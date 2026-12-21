@@ -1,7 +1,7 @@
 import type { GameDefinition, Seat } from "../types";
 import { INK, RED } from "../shared/cards/art";
 import { Board } from "./Board";
-import { botSeats, CARD_DROP_NOTE } from "../shared/cards/seats";
+import { botSeats, CARD_DROP_NOTE, seatOut } from "../shared/cards/seats";
 import { apply, init, outcome, type Move, type State } from "./logic";
 
 export const spoons: GameDefinition<State, Move, Seat[]> = {
@@ -48,6 +48,7 @@ export const spoons: GameDefinition<State, Move, Seat[]> = {
   outcome,
   extraSeats: botSeats,
   dropNote: CARD_DROP_NOTE,
+  isOut: seatOut,
   Board,
   Thumbnail,
 };

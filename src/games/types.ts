@@ -87,6 +87,8 @@ export interface GameDefinition<S, M, T extends Seats = [Seat, Seat]> {
    * Listing them lets their round wins count in a best-of match, with their name on the scoreboard.
    */
   extraSeats?(state: S, seats: T): Seat[];
+  /** True once a player is no longer in this round (say, the table carried on without them), so "X dropped out" stops showing. */
+  isOut?(state: S, playerId: string): boolean;
   /** Said after "X dropped out." while the round carries on, e.g. "The race goes on without them." */
   dropNote?: string;
   Board: ComponentType<BoardProps<S, M, T>>;

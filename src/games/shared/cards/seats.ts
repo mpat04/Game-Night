@@ -33,5 +33,10 @@ export function botSeats(state: { players: string[] }, humanSeats: Seat[]): Seat
   return tableSeats(state.players, humanSeats).filter((s) => isBot(s.playerId));
 }
 
+/** For `GameDefinition.isOut`: the table already carried on without this player. */
+export function seatOut(state: { players: string[]; out: boolean[] }, playerId: string): boolean {
+  return !!state.out[state.players.indexOf(playerId)];
+}
+
 /** What the match screen says after "X dropped out." in a card game. */
 export const CARD_DROP_NOTE = "They can come back, or you can carry on without them.";

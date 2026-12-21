@@ -28,7 +28,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   const online = (id: string) => !seated(id) || players.some((p) => p.playerId === id);
   const onlineIds = seats.filter((s) => online(s.playerId)).map((s) => s.playerId);
   const others = seats.filter((s) => s.playerId !== myId);
-  const dropped = mySeat === null ? [] : others.filter((s) => !online(s.playerId));
+  const dropped = mySeat === null ? [] : others.filter((s) => !online(s.playerId) && !game.isOut?.(state, s.playerId));
   const duel = seats.length === 2 && table.length === 2;
   const dropNote = game.dropNote ?? (duel ? "Waiting for them to come back…" : "The game goes on without them.");
   const presentIds = players.map((p) => p.playerId);
@@ -131,7 +131,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           wins={score.wins}
           bestOf={session.bestOf}
           isHost={isHost}
-          onNext={actions.nextRound}
+          onNext={() => actions.nextRound(presentIds)}
           onRematch={rematch}
           onChangeGame={onChangeGame}
           onEnd={actions.end}

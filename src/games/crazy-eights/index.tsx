@@ -1,7 +1,7 @@
 import type { GameDefinition, Seat } from "../types";
 import { INK, RED } from "../shared/cards/art";
 import { Board } from "./Board";
-import { botSeats, CARD_DROP_NOTE } from "../shared/cards/seats";
+import { botSeats, CARD_DROP_NOTE, seatOut } from "../shared/cards/seats";
 import { apply, init, outcome, turnOf, type Move, type State } from "./logic";
 
 const BOT_OPTIONS = [0, 1, 2, 3, 4, 5].map((v) => ({ value: v, label: v ? String(v) : "None" }));
@@ -72,6 +72,7 @@ export const crazyEights: GameDefinition<State, Move, Seat[]> = {
   outcome,
   extraSeats: botSeats,
   dropNote: CARD_DROP_NOTE,
+  isOut: seatOut,
   turnOf,
   Board,
   Thumbnail,

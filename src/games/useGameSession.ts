@@ -201,18 +201,22 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     setBrowsingState(null);
   }, [hostSend]);
 
-  const nextRound = useCallback(() => {
+  /** Next round of the match. `present` drops seats whose players have left the lobby (if enough stay). */
+  const nextRound = useCallback((present?: string[]) => {
     const cur = sessionRef.current;
     if (!cur || cur.status !== "playing") return;
     const g = getGame(cur.gameId);
     const out = g ? g.outcome(stateOf(cur)) : null;
     if (!out) return;
+    const here = present ? cur.seats.filter((s) => present.includes(s.playerId)) : cur.seats;
+    const seats = here.length >= (g?.players?.min ?? 2) ? here : cur.seats;
     hostSend({
       ...cur,
+      seats,
       stamp: Date.now(),
       round: cur.round + 1,
       seed: randomSeed(),
-      first: (cur.first + 1) % cur.seats.length,
+      first: (cur.first + 1) % seats.length,
       results: [...cur.results, out.winners ?? out.winner],
       moves: [],
     });
