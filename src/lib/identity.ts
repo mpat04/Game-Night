@@ -40,3 +40,8 @@ export function saveSeat(code: string, seat: Seat) {
   sessionStorage.setItem(lobbyKey(code), JSON.stringify(seat));
 }
 export function clearSeat(code: string) { sessionStorage.removeItem(lobbyKey(code)); }
+
+/** Remember that this tab was removed from a lobby, so a refresh doesn't offer the join form again. */
+const kickedKey = (code: string) => `gn-kicked:${code}`;
+export function markKicked(code: string) { try { sessionStorage.setItem(kickedKey(code), "1"); } catch { /* ignore */ } }
+export function wasKicked(code: string) { try { return sessionStorage.getItem(kickedKey(code)) === "1"; } catch { return false; } }

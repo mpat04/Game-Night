@@ -12,7 +12,17 @@ import { formatCode, MAX_PLAYERS } from "@/lib/constants";
 import type { useLobby } from "@/lib/useLobby";
 
 type Lobby = ReturnType<typeof useLobby>;
-type Toast = { id: number; text: string; color: string; sprite: string };
+type Toast = { id: number; text: string; color: string; sprite: string; crown?: boolean };
+type Shown = { player: PlayerPresence; leaving: boolean };
+
+const TOAST_MS = 2600;
+const LEAVE_MS = 320;
+
+/** Typing in a field? Then single-key shortcuts stay out of the way. */
+function typing(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null;
+  return !!t && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+}
 
 export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const { players, me, isHost, connected, actions } = lobby;
@@ -21,24 +31,37 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const host = players.find((p) => p.playerId === hostId);
   const readyCount = players.filter((p) => p.ready).length;
   const [showGames, setShowGames] = useState(false);
-  const toasts = usePresenceToasts(players, me?.playerId ?? null);
+  const { toasts, shown } = usePresenceChanges(players, me?.playerId ?? null, hostId);
   const game = useGameSession(code, lobby);
   const myId = lobby.myId ?? "";
   const inGame = !!game.session;
   const browsingName = game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
+  const toggleReady = actions.toggleReady;
 
   // Coming from the (long) setup form on a phone, or out of a game: start at the top.
   useEffect(() => {
     window.scrollTo({ top: 0 });
   }, [inGame]);
 
-  // Only the host can have the picker open.
+  // Laptop shortcut: R toggles ready while in the lobby.
   const pickerOpen = showGames && isHost;
+  useEffect(() => {
+    if (inGame || pickerOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (e.key === "r" || e.key === "R") void toggleReady();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [inGame, pickerOpen, toggleReady]);
+
+  // Only the host can have the picker open.
   const picker = pickerOpen && (
     <GamePicker
       players={players}
       myId={myId}
       initialGame={game.session?.gameId}
+      inGame={inGame}
       onBrowse={game.setBrowsing}
       onClose={() => setShowGames(false)}
       onStart={(...args) => {
@@ -48,17 +71,39 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     />
   );
 
+  const toastLayer = (
+    <div className="pointer-events-none fixed inset-x-0 bottom-28 z-40 flex flex-col items-center gap-2 sm:bottom-6" aria-live="polite">
+      {toasts.map((t) => (
+        <div key={t.id} className="toast-in flex items-center gap-2 rounded-full border-[3px] border-ink bg-paper py-1 pl-1 pr-4 font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
+          <Sprite sprite={t.sprite} color={t.color} size={28} />
+          {t.crown && <span aria-hidden>👑</span>}
+          {t.text}
+        </div>
+      ))}
+    </div>
+  );
+
   if (inGame) {
     return (
       <>
-        <GameStage api={game} players={players} myId={myId} isHost={isHost} onChangeGame={() => setShowGames(true)} />
+        <GameStage api={game} players={players} myId={myId} isHost={isHost} onChangeGame={() => setShowGames(true)} onLeave={actions.leave} />
         {picker}
+        {toastLayer}
       </>
     );
   }
 
   return (
-    <main className="mx-auto flex min-h-dvh max-w-5xl flex-col gap-5 px-4 pb-36 pt-5 sm:pt-8">
+    <main className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 pb-32 pt-3 sm:gap-5 sm:pb-10 sm:pt-6">
+      <header className="flex items-center justify-between gap-3">
+        <span className="font-display text-xl font-bold">
+          Game <span className="text-berry">Night</span>
+        </span>
+        <button className="btn btn-secondary btn-small" onClick={actions.leave}>
+          Leave
+        </button>
+      </header>
+
       <ShareCard code={code} locked={locked} isHost={isHost} onToggleLock={() => actions.setLocked(!locked)} />
 
       <section className="flex items-baseline justify-between gap-3 px-1">
@@ -67,47 +112,51 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
         </h2>
         <span className="flex items-center gap-2 text-sm font-semibold text-ink-soft">
           <span className={`size-2.5 rounded-full ${connected ? "bg-emerald-500" : "animate-pulse bg-amber-400"}`} />
-          {connected ? `${readyCount} ready` : "Reconnecting…"}
+          {connected ? `${readyCount} of ${players.length} ready` : "Reconnecting…"}
         </span>
       </section>
 
       <ul className="grid grid-cols-2 gap-3 sm:grid-cols-4 sm:gap-4">
-        {players.map((p) => (
+        {shown.map(({ player: p, leaving }) => (
           <PlayerCard
             key={p.playerId}
             player={p}
+            leaving={leaving}
             isMe={p.playerId === me?.playerId}
             isHost={p.playerId === hostId}
-            canKick={isHost && p.playerId !== me?.playerId}
+            canKick={!leaving && isHost && p.playerId !== me?.playerId}
             onKick={() => actions.kick(p.playerId)}
           />
         ))}
-        {Array.from({ length: Math.max(0, MAX_PLAYERS - players.length) }, (_, i) => (
+        {Array.from({ length: Math.max(0, MAX_PLAYERS - shown.length) }, (_, i) => (
           <li
             key={`empty-${i}`}
-            className="grid min-h-24 sm:min-h-40 place-items-center rounded-[var(--radius-chunk)] border-[3px] border-dashed border-line text-center font-display text-ink-soft/70"
+            className="grid min-h-28 place-items-center rounded-[var(--radius-chunk)] border-[3px] border-dashed border-line px-2 text-center font-display text-sm text-ink-soft/70 sm:min-h-40 sm:text-base"
           >
-            {i === 0 ? (locked ? "Locked" : "Waiting for a friend…") : ""}
+            {i === 0 ? (locked ? "🔒 Locked" : <span className="waiting-dots whitespace-nowrap">Waiting for a friend</span>) : ""}
           </li>
         ))}
       </ul>
 
       {/* Bottom action bar, pinned on phones */}
-      <div className="fixed inset-x-0 bottom-0 z-10 border-t-[3px] border-ink bg-paper/95 px-4 py-3 backdrop-blur sm:static sm:mx-auto sm:mt-2 sm:w-full sm:rounded-[var(--radius-chunk)] sm:border-[3px] sm:p-4">
-        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-3">
+      <div className="fixed inset-x-0 bottom-0 z-10 border-t-[3px] border-ink bg-paper/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 backdrop-blur sm:static sm:mx-auto sm:mt-2 sm:w-full sm:rounded-[var(--radius-chunk)] sm:border-[3px] sm:p-4">
+        <div className="mx-auto flex max-w-5xl items-center gap-3">
           <button
             className={`btn flex-1 sm:flex-none ${me?.ready ? "btn-mint" : "btn-secondary"}`}
-            onClick={actions.toggleReady}
+            onClick={toggleReady}
             aria-pressed={me?.ready}
+            aria-keyshortcuts="R"
+            title="Shortcut: R"
           >
             {me?.ready ? "✓ Ready!" : "Ready up"}
+            <kbd className="hidden rounded-md border-2 border-ink/30 px-1.5 font-sans text-xs text-ink-soft sm:inline">R</kbd>
           </button>
           {isHost ? (
-            <button className="btn btn-primary flex-1 sm:flex-none" onClick={() => setShowGames(true)}>
+            <button className="btn btn-primary flex-1 sm:ml-auto sm:flex-none" onClick={() => setShowGames(true)}>
               Choose a game
             </button>
           ) : (
-            <p className="flex-1 text-center font-display text-ink-soft sm:text-left">
+            <p className="flex-1 text-center font-display leading-tight text-ink-soft sm:text-right">
               {browsingName ? (
                 <><b className="text-ink">{host?.nickname ?? "The host"}</b> is setting up <b className="text-ink">{browsingName}</b>…</>
               ) : (
@@ -115,22 +164,11 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
               )}
             </p>
           )}
-          <button className="btn btn-secondary btn-small ml-auto" onClick={actions.leave}>
-            Leave
-          </button>
         </div>
       </div>
 
       {picker}
-
-      <div className="pointer-events-none fixed inset-x-0 bottom-28 z-20 flex flex-col items-center gap-2 sm:bottom-6">
-        {toasts.map((t) => (
-          <div key={t.id} className="toast-in flex items-center gap-2 rounded-full border-[3px] border-ink bg-paper py-1 pl-1 pr-4 font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
-            <Sprite sprite={t.sprite} color={t.color} size={28} />
-            {t.text}
-          </div>
-        ))}
-      </div>
+      {toastLayer}
     </main>
   );
 }
@@ -138,34 +176,38 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
 function ShareCard({ code, locked, isHost, onToggleLock }: { code: string; locked: boolean; isHost: boolean; onToggleLock: () => void }) {
   const [copied, setCopied] = useState<"link" | "code" | null>(null);
   const [canShare, setCanShare] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const link = typeof window !== "undefined" ? `${window.location.origin}/${code}` : `/${code}`;
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- feature detection after mount
     setCanShare(typeof navigator !== "undefined" && "share" in navigator && window.matchMedia("(pointer: coarse)").matches);
+    return () => { if (timer.current) clearTimeout(timer.current); };
   }, []);
 
   async function copy(what: "link" | "code") {
     try {
       await navigator.clipboard.writeText(what === "link" ? link : formatCode(code));
       setCopied(what);
-      setTimeout(() => setCopied(null), 1500);
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(null), 1800);
     } catch { /* clipboard blocked */ }
   }
 
   return (
-    <section className="card flex flex-col items-center gap-4 p-5 sm:flex-row sm:p-6">
+    <section className="card flex flex-col items-center gap-3 p-4 sm:flex-row sm:gap-4 sm:p-6">
       <div className="flex flex-1 flex-col items-center sm:items-start">
-        <span className="font-display text-ink-soft">Lobby code</span>
+        <span className="font-display text-ink-soft">Lobby code <span className="text-sm">· tap to copy</span></span>
         <button
           onClick={() => copy("code")}
-          className="font-display text-5xl font-bold tracking-[0.12em] sm:text-6xl"
+          className="whitespace-nowrap rounded-xl px-1 font-display text-[2.75rem] font-bold tracking-[0.1em] transition-transform active:scale-95 sm:text-6xl"
           title="Copy code"
+          aria-label={`Lobby code ${formatCode(code)}, copy`}
         >
           {formatCode(code)}
         </button>
-        <span className="h-5 text-sm font-semibold text-emerald-600">
-          {copied === "code" ? "Code copied!" : copied === "link" ? "Link copied!" : ""}
+        <span className="h-5 text-sm font-semibold text-emerald-600" aria-live="polite">
+          {copied && <span key={copied} className="toast-in inline-block">{copied === "code" ? "✓ Code copied!" : "✓ Link copied!"}</span>}
         </span>
       </div>
       <div className="flex w-full flex-wrap justify-center gap-2 sm:w-auto sm:flex-col">
@@ -175,11 +217,11 @@ function ShareCard({ code, locked, isHost, onToggleLock }: { code: string; locke
           </button>
         ) : (
           <button className="btn btn-primary flex-1" onClick={() => copy("link")}>
-            Copy invite link
+            {copied === "link" ? "✓ Copied!" : "Copy invite link"}
           </button>
         )}
         {isHost && (
-          <button className={`btn flex-1 ${locked ? "bg-butter" : "btn-secondary"}`} onClick={onToggleLock} aria-pressed={locked}>
+          <button className={`btn flex-1 ${locked ? "bg-butter" : "btn-secondary"}`} onClick={onToggleLock} aria-pressed={locked} title={locked ? "Let new players join again" : "Stop new players from joining"}>
             {locked ? "🔒 Locked" : "Lock lobby"}
           </button>
         )}
@@ -189,28 +231,39 @@ function ShareCard({ code, locked, isHost, onToggleLock }: { code: string; locke
   );
 }
 
-function PlayerCard({ player, isMe, isHost, canKick, onKick }: { player: PlayerPresence; isMe: boolean; isHost: boolean; canKick: boolean; onKick: () => void }) {
+function PlayerCard({ player, leaving, isMe, isHost, canKick, onKick }: {
+  player: PlayerPresence; leaving: boolean; isMe: boolean; isHost: boolean; canKick: boolean; onKick: () => void;
+}) {
   const [confirm, setConfirm] = useState(false);
   const hex = getColor(player.color).hex;
+
+  // Back out of "Remove?" after a few seconds if the host doesn't follow through.
+  useEffect(() => {
+    if (!confirm) return;
+    const t = setTimeout(() => setConfirm(false), 4000);
+    return () => clearTimeout(t);
+  }, [confirm]);
+
   return (
     <li
-      className="card pop-in relative flex min-h-40 flex-col items-center justify-center gap-1 p-3"
-      style={{ background: `color-mix(in srgb, ${hex} 18%, var(--color-paper))` }}
+      className={`card relative flex min-h-36 flex-col items-center justify-center gap-1 px-3 pb-3 pt-8 transition-[background-color,box-shadow] duration-300 sm:min-h-40 ${leaving ? "pop-out" : "pop-in"} ${isMe ? "ring-4 ring-ink/15" : ""}`}
+      style={{ background: `color-mix(in srgb, ${hex} ${player.ready ? 34 : 18}%, var(--color-paper))` }}
+      aria-hidden={leaving || undefined}
     >
       {isHost && (
-        <span className="absolute left-2 top-2 rounded-full border-2 border-ink bg-butter px-2 text-xs font-extrabold" title="Host">
+        <span key={player.playerId} className="pop-in absolute left-2 top-2 rounded-full border-2 border-ink bg-butter px-2 text-xs font-extrabold" title="Host">
           👑 Host
         </span>
       )}
       {canKick && (
         confirm ? (
-          <span className="absolute right-2 top-2 flex gap-1">
-            <button className="rounded-full border-2 border-ink bg-berry px-2 text-xs font-extrabold text-white" onClick={onKick}>Remove</button>
-            <button className="rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold" onClick={() => setConfirm(false)}>No</button>
+          <span className="toast-in absolute inset-x-2 top-2 z-10 flex justify-end gap-1">
+            <button className="rounded-full border-2 border-ink bg-berry px-3 py-1 text-sm font-extrabold text-white" onClick={onKick}>Remove</button>
+            <button className="rounded-full border-2 border-ink bg-paper px-3 py-1 text-sm font-extrabold" onClick={() => setConfirm(false)}>Keep</button>
           </span>
         ) : (
           <button
-            className="absolute right-2 top-2 grid size-7 place-items-center rounded-full border-2 border-ink bg-paper text-sm font-extrabold hover:bg-berry hover:text-white"
+            className="absolute right-1.5 top-1.5 grid size-9 place-items-center rounded-full border-2 border-ink bg-paper text-lg font-extrabold leading-none transition-colors hover:bg-berry hover:text-white sm:size-8"
             onClick={() => setConfirm(true)}
             aria-label={`Remove ${player.nickname}`}
             title={`Remove ${player.nickname}`}
@@ -219,39 +272,76 @@ function PlayerCard({ player, isMe, isHost, canKick, onKick }: { player: PlayerP
           </button>
         )
       )}
-      <Sprite sprite={player.sprite} color={player.color} size={72} bounce className="mt-3" />
+      <span key={player.ready ? "r" : "n"} className={player.ready ? "hop" : ""}>
+        <Sprite sprite={player.sprite} color={player.color} size={64} bounce={!leaving} className="sm:size-[72px]" />
+      </span>
       <span className="max-w-full truncate font-display text-lg font-semibold">{player.nickname}</span>
       <span className="flex gap-1 text-xs font-extrabold">
         {isMe && <span className="rounded-full border-2 border-ink bg-sky-soft px-2">You</span>}
-        <span className={`rounded-full border-2 border-ink px-2 ${player.ready ? "bg-mintbg" : "bg-paper text-ink-soft"}`}>
-          {player.ready ? "Ready" : "Not ready"}
+        <span key={String(player.ready)} className={`pop-in rounded-full border-2 border-ink px-2 ${player.ready ? "bg-mintbg" : "bg-paper text-ink-soft"}`}>
+          {player.ready ? "✓ Ready" : "Not ready"}
         </span>
       </span>
     </li>
   );
 }
 
-/** Little "X joined" / "X left" pops when the player list changes. */
-function usePresenceToasts(players: PlayerPresence[], myId: string | null) {
+/**
+ * Little "X joined" / "X left" / "X is the host now" pops when the room changes,
+ * plus the player list with just-departed players kept a moment for their exit animation.
+ */
+function usePresenceChanges(players: PlayerPresence[], myId: string | null, hostId: string | null) {
   const [toasts, setToasts] = useState<Toast[]>([]);
-  const prev = useRef<Map<string, PlayerPresence> | null>(null);
+  const [gone, setGone] = useState<{ player: PlayerPresence; index: number }[]>([]);
+  const prev = useRef<PlayerPresence[] | null>(null);
+  const prevHost = useRef<string | null>(null);
   const nextId = useRef(0);
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
 
   useEffect(() => {
-    const now = new Map(players.map((p) => [p.playerId, p]));
+    const set = timers.current;
+    return () => { for (const t of set) clearTimeout(t); set.clear(); };
+  }, []);
+
+  useEffect(() => {
+    const later = (fn: () => void, ms: number) => {
+      const t = setTimeout(() => { timers.current.delete(t); fn(); }, ms);
+      timers.current.add(t);
+    };
     const before = prev.current;
-    prev.current = now;
+    prev.current = players;
+    const hostBefore = prevHost.current;
+    prevHost.current = hostId;
     if (!before) return;
+
+    const nowIds = new Set(players.map((p) => p.playerId));
+    const beforeIds = new Set(before.map((p) => p.playerId));
     const fresh: Toast[] = [];
-    for (const [id, p] of now) if (!before.has(id) && id !== myId) fresh.push({ id: nextId.current++, text: `${p.nickname} joined`, color: p.color, sprite: p.sprite });
-    for (const [id, p] of before) if (!now.has(id) && id !== myId) fresh.push({ id: nextId.current++, text: `${p.nickname} left`, color: p.color, sprite: p.sprite });
+    for (const p of players) if (!beforeIds.has(p.playerId) && p.playerId !== myId) fresh.push({ id: nextId.current++, text: `${p.nickname} joined`, color: p.color, sprite: p.sprite });
+    const left = before.map((p, index) => ({ player: p, index })).filter(({ player }) => !nowIds.has(player.playerId));
+    for (const { player: p } of left) if (p.playerId !== myId) fresh.push({ id: nextId.current++, text: `${p.nickname} left`, color: p.color, sprite: p.sprite });
+    if (hostBefore && hostId && hostBefore !== hostId) {
+      const h = players.find((p) => p.playerId === hostId);
+      if (h) fresh.push({ id: nextId.current++, text: h.playerId === myId ? "You're the host now" : `${h.nickname} is the host now`, color: h.color, sprite: h.sprite, crown: true });
+    }
+
+    if (left.length) {
+      const ids = new Set(left.map((l) => l.player.playerId));
+      setGone((g) => [...g.filter((x) => !ids.has(x.player.playerId)), ...left]);
+      later(() => setGone((g) => g.filter((x) => !ids.has(x.player.playerId))), LEAVE_MS);
+    }
+    // Someone who came back (e.g. a refresh) shouldn't also be shown leaving.
+    setGone((g) => (g.some((x) => nowIds.has(x.player.playerId)) ? g.filter((x) => !nowIds.has(x.player.playerId)) : g));
+
     if (!fresh.length) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- reacting to presence changes
     setToasts((t) => [...t, ...fresh].slice(-3));
     const ids = new Set(fresh.map((f) => f.id));
-    const timer = setTimeout(() => setToasts((t) => t.filter((x) => !ids.has(x.id))), 2600);
-    return () => clearTimeout(timer);
-  }, [players, myId]);
+    later(() => setToasts((t) => t.filter((x) => !ids.has(x.id))), TOAST_MS);
+  }, [players, myId, hostId]);
 
-  return toasts;
+  const shown: Shown[] = players.map((player) => ({ player, leaving: false }));
+  for (const g of [...gone].sort((a, b) => a.index - b.index)) {
+    shown.splice(Math.min(g.index, shown.length), 0, { player: g.player, leaving: true });
+  }
+  return { toasts, shown };
 }

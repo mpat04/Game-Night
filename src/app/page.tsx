@@ -31,7 +31,9 @@ export default function Home() {
   }
 
   function onCodeChange(value: string) {
-    const clean = value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
+    // A pasted invite link: keep just the code at the end of it.
+    const fromLink = /[/=]([A-Za-z0-9]{4}-?[A-Za-z0-9]{4})\/?(?:[?#].*)?$/.exec(value.trim());
+    const clean = (fromLink ? fromLink[1] : value).toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8);
     setCode(clean.length > 4 ? formatCode(clean) : clean);
   }
 
