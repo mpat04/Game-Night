@@ -23,6 +23,10 @@ export type State = {
   /** playerIds in turn order. */
   players: string[];
   first: number;
+  /** Seat whose turn it is. */
+  seat: number;
+  /** Seats skipped for good after leaving mid-game (3+ players only). */
+  out: number[];
   speed: Speed;
   timer: number;
   windOn: boolean;
@@ -43,7 +47,9 @@ export type State = {
 export type Move =
   /** auto: sent by a turn timer; the opponent may send it as a fallback if the dropper went quiet. */
   | { type: "drop"; x: number; turn: number; auto?: boolean }
-  | { type: "settle"; turn: number };
+  | { type: "settle"; turn: number }
+  /** Someone else skips the dropper's turn for good because they left the lobby (3+ players). */
+  | { type: "skip"; turn: number; seat: number };
 
 export const BASE: Block & { by: 0 } = { x: 0, w: 400, by: 0 };
 export const MAX_BLOCKS = 60;
@@ -81,6 +87,8 @@ export function initState(ctx: InitContext<Seats>): State {
   return {
     players: ctx.players,
     first: ctx.first,
+    seat: ctx.first,
+    out: [],
     speed,
     timer: Number(ctx.settings.timer) || 0,
     windOn,
@@ -95,13 +103,32 @@ export function initState(ctx: InitContext<Seats>): State {
 }
 
 export function currentSeat(s: State): number {
-  return (s.first + s.turn) % s.players.length;
+  return s.seat;
 }
 
-/** The seat that played just before `seat` in turn order. */
+/** Seats still taking turns. */
+export function activeSeats(s: State): number[] {
+  return s.players.map((_, i) => i).filter((i) => !s.out.includes(i));
+}
+
+/** The next seat after `seat` that is still in, in turn order. */
+export function seatAfter(s: State, seat: number, out = s.out): number {
+  const n = s.players.length;
+  for (let k = 1; k <= n; k++) {
+    const i = (seat + k) % n;
+    if (!out.includes(i)) return i;
+  }
+  return seat;
+}
+
+/** The seat still in that plays just before `seat` in turn order. */
 export function seatBefore(s: State, seat: number): number {
   const n = s.players.length;
-  return (seat - 1 + n) % n;
+  for (let k = 1; k <= n; k++) {
+    const i = (seat - k + n) % n;
+    if (!s.out.includes(i)) return i;
+  }
+  return seat;
 }
 
 export function levels(s: State): Block[] {
@@ -153,8 +180,15 @@ export function applyMove(s: State, move: Move, by: string): State | null {
     if (!s.toppled || s.settled || move.turn !== s.turn) return null;
     return { ...s, settled: true };
   }
+  if (move.type === "skip") {
+    if (s.toppled || s.turn >= MAX_BLOCKS || s.players.length < 3) return null;
+    if (move.turn !== s.turn || move.seat !== s.seat || seat === s.seat || s.out.includes(seat)) return null;
+    const out = [...s.out, s.seat];
+    return { ...s, out, seat: seatAfter(s, s.seat, out) };
+  }
   if (move.type !== "drop") return null;
   if (s.toppled || s.turn >= MAX_BLOCKS || move.turn !== s.turn) return null;
+  if (s.players.length > 1 && activeSeats(s).length < 2) return null;
   if (seat !== currentSeat(s) && !(move.auto === true && s.timer > 0)) return null;
   if (typeof move.x !== "number" || !Number.isFinite(move.x) || Math.abs(move.x) > MAX_X) return null;
   const x = Math.round(move.x * 100);
@@ -162,7 +196,7 @@ export function applyMove(s: State, move: Move, by: string): State | null {
   const lv = levels(s);
   const top = lv[lv.length - 1];
   const block: Block = { x, w, by: currentSeat(s) };
-  const next: State = { ...s, blocks: [...s.blocks, block], turn: s.turn + 1 };
+  const next: State = { ...s, blocks: [...s.blocks, block], turn: s.turn + 1, seat: seatAfter(s, s.seat) };
   if (2 * Math.abs(x - top.x) >= w + top.w) {
     next.toppled = { by: block.by, level: lv.length - 1, dir: x < top.x ? -1 : 1, miss: true };
     return next;
@@ -181,9 +215,15 @@ export function outcomeOf(s: State): Outcome | null {
     if (!s.toppled && s.turn >= MAX_BLOCKS) return { winner: s.players[0], headline: `Height ${MAX_BLOCKS}!`, reason: "You stacked it to the clouds!" };
     return null;
   }
+  const left = activeSeats(s);
+  if (!s.toppled && left.length === 1) {
+    return { winner: s.players[left[0]], reason: "Everyone else left the table." };
+  }
   if (s.toppled && s.settled) {
-    // With two players the other one wins; with more, whoever placed the last safe block.
-    const winner = s.players[seatBefore(s, s.toppled.by)];
+    // With two players the other one wins; with more, whoever placed the last safe block
+    // (or, if nobody has yet, the player before the toppler).
+    const prev = s.blocks.length >= 2 ? s.blocks[s.blocks.length - 2].by : -1;
+    const winner = s.players[prev >= 0 && prev !== s.toppled.by && !s.out.includes(prev) ? prev : seatBefore(s, s.toppled.by)];
     const n = s.blocks.length - 1;
     const reason = s.toppled.miss
       ? `The block missed the tower at height ${n}.`
@@ -195,7 +235,7 @@ export function outcomeOf(s: State): Outcome | null {
 }
 
 export function turnOfState(s: State): string | null {
-  if (s.toppled || s.turn >= MAX_BLOCKS) return null;
+  if (s.toppled || s.turn >= MAX_BLOCKS || (s.players.length > 1 && activeSeats(s).length < 2)) return null;
   return s.players[currentSeat(s)];
 }
 

@@ -4,8 +4,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { BoardProps, Seats } from "../types";
 import { useCountdown } from "../useCountdown";
 import { darken, getColor, lighten } from "@/lib/colors";
+import { refereeOf } from "../shared/referee";
 import {
-  MAX_BLOCKS, craneRange, craneX, cranePeriod, rampOf, currentSeat, levels, roundX, wobble,
+  MAX_BLOCKS, craneRange, craneX, cranePeriod, rampOf, currentSeat, levels, roundX, seatAfter, wobble,
   type Block, type Move, type State,
 } from "./logic";
 
@@ -15,8 +16,9 @@ const TEETER = 0.35; // pause before the tower goes
 const SETTLE_AFTER = 2.5; // seconds of topple animation before the round ends
 const RELOAD = 0.3; // crane picks up the next block
 const HANG = 3.4; // gap between tower top and the bottom of the hanging block
+const GONE_SKIP = 6; // seconds a dropper can be out of the lobby before the table skips them (3+ players)
 
-type Track = { key: string; turn: number; start: number; dropAt: number | null };
+type Track = { key: string; turn: number; seat: number; start: number; dropAt: number | null };
 
 const ease = (p: number) => (p <= 0 ? 0 : p >= 1 ? 1 : 1 - (1 - p) * (1 - p) * (1 - p));
 const clamp01 = (p: number) => Math.max(0, Math.min(1, p));
@@ -27,7 +29,7 @@ function viewTopFor(n: number, hu: number) {
   return Math.max(hu - 0.8, wanted);
 }
 
-export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: BoardProps<State, Move, Seats>) {
+export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey, online }: BoardProps<State, Move, Seats>) {
   // Solo climb: personal best height per setup, on this device only.
   const solo = seats.length === 1;
   const bestKey = `gn-best:stack-duel:${state.speed}:${settings.blocks === "even" ? "even" : "mixed"}${state.windOn ? ":wind" : ""}`;
@@ -44,7 +46,7 @@ export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: Bo
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 460 });
   const [now, setNow] = useState(0);
-  const [track, setTrack] = useState<Track>({ key: "", turn: -1, start: 0, dropAt: null });
+  const [track, setTrack] = useState<Track>({ key: "", turn: -1, seat: -1, start: 0, dropAt: null });
   const prevRef = useRef<{ key: string; turn: number } | null>(null);
 
   // Animation clock.
@@ -73,10 +75,12 @@ export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: Bo
     prevRef.current = { key: roundKey, turn: state.turn };
     const at = performance.now() / 1000;
     const dropped = !!prev && prev.key === roundKey && state.turn === prev.turn + 1;
-    setTrack({ key: roundKey, turn: state.turn, start: at, dropAt: dropped ? at : null });
-  }, [roundKey, state.turn]);
+    setTrack((t) => t.key === roundKey && t.turn === state.turn
+      ? { ...t, seat: state.seat, start: at } // a skipped player: same block, new dropper
+      : { key: roundKey, turn: state.turn, seat: state.seat, start: at, dropAt: dropped ? at : null });
+  }, [roundKey, state.turn, state.seat]);
 
-  const fresh = track.key === roundKey && track.turn === state.turn;
+  const fresh = track.key === roundKey && track.turn === state.turn && track.seat === state.seat;
   const elapsed = fresh ? Math.max(0, now - track.start) : 0;
   const dropAt = fresh ? track.dropAt : null;
   const toppled = state.toppled;
@@ -110,7 +114,7 @@ export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: Bo
 
   // Turn timer: the dropper auto-drops at 0; everyone else backs it up 5s later (duplicates are rejected).
   const timed = state.timer > 0 && !toppled && state.turn < MAX_BLOCKS;
-  const secs = useCountdown(timed ? `${roundKey}:${state.turn}` : null, timed ? state.timer : null);
+  const secs = useCountdown(timed ? `${roundKey}:${state.turn}:${state.seat}` : null, timed ? state.timer : null);
   useEffect(() => {
     if (secs !== 0 || mySeat === null || !fresh) return;
     if (mySeat === active) {
@@ -120,6 +124,15 @@ export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: Bo
     const t = setTimeout(() => drop(true), 5000);
     return () => clearTimeout(t);
   }, [secs, mySeat, active, fresh, drop]);
+
+  // 3+ players: if the dropper has left the lobby, the first player still here skips them for good.
+  const activeGone = seats.length >= 3 && !toppled && state.turn < MAX_BLOCKS && !online.includes(seats[active].playerId);
+  const referee = refereeOf(seats.filter((_, i) => i !== active && !state.out.includes(i)), online);
+  useEffect(() => {
+    if (!activeGone || referee !== myId) return;
+    const t = setTimeout(() => sendMove({ type: "skip", turn: state.turn, seat: active }), GONE_SKIP * 1000);
+    return () => clearTimeout(t);
+  }, [activeGone, referee, myId, state.turn, active, sendMove]);
 
   // Once the topple has played, end the round (either player may; duplicates are rejected).
   useEffect(() => {
@@ -194,7 +207,7 @@ export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: Bo
     return dropStartBottom - (dropStartBottom - n) * p * p;
   })();
 
-  const nextSeat = (active + 1) % seats.length;
+  const nextSeat = seatAfter(state, active);
   const nextNextW = state.turn + 1 < MAX_BLOCKS ? state.widths[state.turn + 1] / 100 : null;
 
   const onPointerDown = (e: React.PointerEvent) => {
@@ -209,6 +222,7 @@ export function Board({ state, settings, seats, mySeat, sendMove, roundKey }: Bo
     ? `${seats[toppled.by].nickname} ${toppled.miss ? "missed the tower!" : "toppled the tower!"}`
     : state.turn >= MAX_BLOCKS ? "Sky high!"
       : myTurn ? "Tap anywhere to drop (or press Space)"
+        : activeGone ? `${seats[active].nickname} left · skipping their turn…`
         : mySeat === null ? `${seats[active].nickname} is aiming…`
           : `${seats[active].nickname} is aiming… get ready`;
 
