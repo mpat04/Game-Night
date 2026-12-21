@@ -43,6 +43,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     if (newBest && finalHeight !== null) try { localStorage.setItem(bestKey, String(finalHeight)); } catch { /* ignore */ }
   }, [newBest, finalHeight, bestKey]);
 
+  const [reduceMotion] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 460 });
   const [now, setNow] = useState(0);
@@ -165,6 +166,15 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
   const sway = toppled ? 0 : (0.03 + 0.24 * tension * tension) * Math.sin(now * 2.3) + 0.02 * Math.sin(now * 1.37);
   const topY = n + 1;
 
+  // Landing: a quick squash on the new block and a few dust puffs; a badge for a dead-centre drop or a milestone.
+  const sinceLand = dropAt !== null && landed && !toppled ? now - dropAt - FALL : -1;
+  const squash = sinceLand >= 0 && sinceLand < 0.28 && !reduceMotion ? Math.sin((sinceLand / 0.28) * Math.PI) * 0.18 * (1 - sinceLand / 0.28) : 0;
+  const lastBlock = n > 0 ? state.blocks[n - 1] : null;
+  const under = n > 0 ? lv[n - 1] : null;
+  const perfect = !!lastBlock && !!under && Math.abs(lastBlock.x - under.x) <= 6;
+  const milestone = n > 0 && n % 10 === 0;
+  const badge = sinceLand >= 0 && sinceLand < 1.1 ? (milestone ? `Height ${n}!` : perfect ? "Perfect!" : null) : null;
+
   // Which blocks are in the falling group?
   const fallGroupFrom = toppled ? (toppled.miss ? n : toppled.level + 1) : Infinity; // level index
   const animIdx = dropAt !== null && !landed ? n : -1; // level of a block still falling from the crane
@@ -179,18 +189,21 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     const t = toppleT;
     let ang: number;
     let dy = 0;
+    let dx = 0;
     if (t < TEETER) ang = toppled.dir * 2.5 * Math.sin((t / TEETER) * Math.PI * 2);
     else {
       const u = t - TEETER;
       ang = toppled.dir * (100 * Math.min(1, u / 1.0) ** 2 + Math.max(0, u - 1.0) * 90);
-      dy = Math.max(0, u - 0.9) ** 2 * 16;
+      // once it tips past the edge it slides off outward, clear of the tower, and drops
+      dx = toppled.dir * (Math.max(0, u - 0.4) * 3.2 + Math.max(0, u - 0.4) ** 2 * 1.5);
+      dy = Math.max(0, u - 0.8) ** 2 * 16;
     }
-    toppleTransform = `translate(0 ${dy}) rotate(${ang} ${px} ${py})`;
+    toppleTransform = `translate(${dx} ${dy}) rotate(${ang} ${px} ${py})`;
     toppleOpacity = 1 - clamp01((t - 2.0) / 0.5);
   }
 
   // Crane.
-  const cx = toppled ? null : craneX(state, elapsed);
+  const cx = toppled || state.turn >= MAX_BLOCKS ? null : craneX(state, elapsed);
   const nextW = state.widths[Math.min(state.turn, MAX_BLOCKS - 1)] / 100;
   const hookBottom = topY + HANG;
   const railY = viewTop - 0.45;
@@ -319,9 +332,41 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
             {state.blocks.map((b, i) => {
               const L = i + 1;
               if (L >= fallGroupFrom || L === animIdx) return null;
+              if (L === n && squash) {
+                // squash from the bottom edge: wider and flatter, then spring back
+                const cxu = b.x / 100;
+                return (
+                  <g key={i} transform={`translate(${cxu} ${-L}) scale(${1 + squash * 0.6} ${1 - squash}) translate(${-cxu} ${L})`}>
+                    <BlockRect b={b} bottom={L} color={hex(b.by)} />
+                  </g>
+                );
+              }
               return <BlockRect key={i} b={b} bottom={L} color={hex(b.by)} />;
             })}
+            {lastBlock && sinceLand >= 0 && sinceLand < 0.5 && !reduceMotion && [-1, 1].map((side) => {
+              const p = sinceLand / 0.5;
+              const ex = lastBlock.x / 100 + side * (lastBlock.w / 200 + 0.15 + p * 0.5);
+              return (
+                <g key={side} opacity={1 - p}>
+                  <circle cx={ex} cy={-(n + 0.1 + p * 0.25)} r={0.16 + p * 0.14} fill="#fff" stroke={INK} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                  <circle cx={ex + side * 0.3} cy={-(n + 0.05 + p * 0.1)} r={0.1 + p * 0.1} fill="#fff" stroke={INK} strokeWidth={1.5} vectorEffect="non-scaling-stroke" />
+                </g>
+              );
+            })}
           </g>
+
+          {/* landing badge, floating up off the new top block */}
+          {badge && lastBlock && (() => {
+            const p = clamp01(sinceLand / 1.1);
+            const pop = Math.min(1, sinceLand / 0.12);
+            const bw = badge.length * 0.36 + 0.7;
+            return (
+              <g transform={`translate(${lastBlock.x / 100} ${-(n + 1.75 + p * 0.9)}) scale(${0.7 + 0.3 * pop})`} opacity={1 - clamp01((p - 0.7) / 0.3)} pointerEvents="none">
+                <rect x={-bw / 2} y={-0.42} width={bw} height={0.84} rx={0.42} fill={milestone ? "#FCC419" : "#d8f5e9"} stroke={INK} strokeWidth={3} vectorEffect="non-scaling-stroke" />
+                <text x={0} y={0.2} textAnchor="middle" fontSize={0.56} fontWeight={700} fill={INK} className="font-display">{badge}</text>
+              </g>
+            );
+          })()}
 
           {/* the part that topples */}
           {toppled && !toppled.miss && (
