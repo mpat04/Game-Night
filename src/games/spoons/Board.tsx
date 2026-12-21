@@ -121,7 +121,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const grab = () => {
     if (!inHand || haveSpoon || state.phase !== "play" || dealerAway) return;
     if (!state.grabbed.length) {
-      if (!fourKind) { setNote({ text: "Not yet! You need four of a kind (or a spoon to go missing).", at: Date.now() }); return; }
+      if (!fourKind) { setNote({ text: "Not yet! You need four of a kind (or a spoon to go missing).", at: (note?.at ?? 0) + 1 }); return; }
       if (state.checking !== null) return;
       sendMove({ t: "grab", ...(deck ? { faces: myFaces as Face[] } : {}) });
       return;
@@ -252,7 +252,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             <div className="flex flex-col items-center gap-1">
               <span className="text-xs font-bold text-ink-soft">{c[0] === me ? "From the deck" : `From ${name(c[(c.indexOf(me) - 1 + c.length) % c.length])}`}</span>
               <div className="relative">
-                {front === null ? <CardHole size="lg" /> : <div key={front} className="cm-from-left">{frontFace ? <div className="cm-flip"><CardFace face={frontFace} size="lg" /></div> : <CardBack size="lg" />}</div>}
+                {front === null ? <CardHole size="lg" /> : <div key={front} className="cm-from-left" role="img" aria-label={frontFace ? `Next card: ${faceLabel(frontFace)}` : "Next card"}>{frontFace ? <div className="cm-flip"><CardFace face={frontFace} size="lg" /></div> : <CardBack size="lg" />}</div>}
                 {waiting > 1 && <span className="absolute -right-2 -top-2 rounded-full border-2 border-ink bg-paper px-1.5 text-xs font-extrabold tabular-nums">{c[0] === me ? waiting : `+${waiting - 1}`}</span>}
               </div>
               <button className="btn btn-primary btn-small touch-manipulation" disabled={!canPass} onClick={() => front !== null && pass(front)}>
