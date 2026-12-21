@@ -12,6 +12,8 @@ const READY_MS = 3000; // before the very first bomb
 const BOOM_MS = 2500; // the BOOM card between bombs
 const GRACE_MS = 1000; // referee waits this long past an offline holder's fuse
 const STALL_MS = 6000; // ...and this long past anyone's fuse, just in case
+const OFFLINE_MS = 5000; // an offline holder can't answer: blow it up after this long
+const FINAL_MS = 2400; // the last BOOM, shown over everything before the result
 
 type Props = BoardProps<State, Move, Seats>;
 
@@ -27,7 +29,19 @@ const CSS = `
 .bp-boom { animation: bp-boom .4s cubic-bezier(.2,.9,.3,1.3) both; }
 @keyframes bp-flash { 0%{opacity:.9} 100%{opacity:0} }
 .bp-flash { animation: bp-flash .6s ease-out both; }
-@media (prefers-reduced-motion: reduce) { .bp-shake,.bp-tick,.bp-spark,.bp-boom { animation: none; } }
+@keyframes bp-burst { 0%{transform:rotate(var(--a)) translateY(0) scale(1); opacity:1} 100%{transform:rotate(var(--a)) translateY(var(--d, -110px)) scale(.2); opacity:0} }
+.bp-burst > i { position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px; border-radius:999px; border:2px solid #3d2c3e; animation: bp-burst .7s cubic-bezier(.1,.7,.3,1) both; }
+@keyframes bp-quake { 0%,100%{transform:none} 15%{transform:translate(-6px,3px) rotate(-.6deg)} 30%{transform:translate(6px,-4px) rotate(.6deg)} 45%{transform:translate(-5px,-2px)} 60%{transform:translate(4px,3px)} 80%{transform:translate(-2px,1px)} }
+.bp-quake { animation: bp-quake .5s ease-out; }
+@keyframes bp-jitter { 0%,100%{transform:translate(0,0)} 25%{transform:translate(-1.5px,1px)} 50%{transform:translate(1.5px,-1px)} 75%{transform:translate(-1px,-1px)} }
+.bp-jitter { animation: bp-jitter .14s linear infinite; }
+@keyframes bp-hot { 0%,100%{box-shadow:0 4px 0 var(--color-ink), 0 0 0 0 rgba(242,95,122,0)} 50%{box-shadow:0 4px 0 var(--color-ink), 0 0 0 8px rgba(242,95,122,.45)} }
+.bp-hot { animation: bp-hot .5s ease-in-out infinite; }
+@keyframes bp-chip { 0%{transform:translateY(8px) scale(.8); opacity:0} 100%{transform:none; opacity:1} }
+.bp-chip { animation: bp-chip .3s cubic-bezier(.2,.9,.3,1.3) both; }
+@keyframes bp-fade { from{opacity:0} to{opacity:1} }
+.bp-fade { animation: bp-fade .2s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .bp-shake,.bp-tick,.bp-spark,.bp-boom,.bp-burst > i,.bp-quake,.bp-jitter,.bp-hot,.bp-chip,.bp-fade { animation: none; } .bp-burst { display:none; } }
 `;
 
 function readArrival(key: string): number | null {
@@ -71,13 +85,18 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
 
   // ---- calling BOOM -------------------------------------------------------
   const boomSent = useRef<string | null>(null);
+  const offline = useRef<{ key: string; since: number } | null>(null);
   const referee = refereeOf(seats, online);
   useEffect(() => {
     if (!playing || outcome || arrival?.key !== passKey || boomSent.current === passKey) return;
     const overdue = now - at - state.left;
+    const holderOnline = online.includes(state.holder);
+    if (holderOnline || now < at) offline.current = null;
+    else if (offline.current?.key !== passKey) offline.current = { key: passKey, since: now };
+    const goneFor = offline.current ? now - offline.current.since : 0;
     const mine = state.holder === myId && overdue >= 0;
     const forOffline = referee === myId && state.holder !== myId &&
-      ((!online.includes(state.holder) && overdue >= GRACE_MS) || overdue >= STALL_MS);
+      ((!holderOnline && (overdue >= GRACE_MS || goneFor >= OFFLINE_MS)) || overdue >= STALL_MS);
     if (mine || forOffline) {
       boomSent.current = passKey;
       sendMove({ type: "boom", bomb: state.bomb, passes: state.passes });
@@ -96,13 +115,42 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
   const boomSeat = boom ? seats.find((s) => s.playerId === boom.player) : null;
   const ready = state.bomb === 1 && state.passes === 0 && paused && !outcome;
 
+  // The last BOOM ends the game: show it over everything for a moment.
+  const [final, setFinal] = useState(false);
+  const [wasOver, setWasOver] = useState(!!outcome);
+  if (wasOver !== !!outcome) {
+    setWasOver(!!outcome);
+    if (outcome && state.lastBoom) setFinal(true);
+  }
+  useEffect(() => {
+    if (!final) return;
+    const t = setTimeout(() => setFinal(false), FINAL_MS);
+    return () => clearTimeout(t);
+  }, [final]);
+  const finalSeat = final && state.lastBoom ? seats.find((s) => s.playerId === state.lastBoom!.player) : null;
+
   const tension = !paused && (visibleFuse || iHold) ? leftNow : null;
   const speed = tension === null ? 0.9 : tension > 10_000 ? 0.9 : tension > 6_000 ? 0.55 : tension > 3_000 ? 0.32 : 0.18;
   const sparks = tension !== null && tension <= 6_000;
 
   return (
-    <div className="flex flex-col gap-3 md:grid md:grid-cols-[1fr_1fr] md:items-start md:gap-5">
-      <style>{CSS}</style>
+    <>
+    <style>{CSS}</style>
+      {finalSeat && (
+        <div className="bp-fade fixed inset-0 z-40 grid place-items-center bg-ink/50 p-4" onClick={() => setFinal(false)} role="dialog" aria-label="Boom">
+          <div className="relative grid place-items-center">
+            <Burst big />
+            <div className="card bp-boom relative flex flex-col items-center gap-1 px-7 py-5 text-center" style={{ background: "#ffe8a3" }}>
+              <span className="font-display text-6xl font-bold tracking-wide text-berry-dark">BOOM!</span>
+              <Sprite sprite={finalSeat.sprite} color={finalSeat.color} size={64} className="grayscale" />
+              <span className="font-display text-xl font-semibold">
+                {finalSeat.playerId === myId ? "You're out!" : `${finalSeat.nickname} is out!`}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+    <div className={`flex flex-col gap-3 md:grid md:grid-cols-[1fr_1fr] md:items-start md:gap-5 ${boom || final ? "bp-quake" : ""}`}>
 
       <div className="flex flex-col gap-3 md:order-2">
         {outcome ? (
@@ -110,7 +158,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
             {outcome.winner ? `${nameOf(seats, outcome.winner, myId)} survived!` : "Nobody survived!"}
           </div>
         ) : iHold && !paused ? (
-          <HolderPanel key={passKey} state={state} prompt={prompt} seats={seats} myId={myId} onPass={pass} />
+          <HolderPanel key={passKey} state={state} prompt={prompt} seats={seats} myId={myId} onPass={pass}
+            hot={tension !== null && tension <= 3_000} />
         ) : (
           <WatchPanel state={state} prompt={prompt} holder={holder} myId={myId} ready={ready} paused={paused} />
         )}
@@ -132,6 +181,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
         outcome={!!outcome}
       />
     </div>
+    </>
   );
 }
 
@@ -170,16 +220,16 @@ function WatchPanel({ state, prompt, holder, myId, ready, paused }: {
       </div>
       {!paused && <PromptText prompt={prompt} />}
       {lp && !paused && (
-        <p className="text-sm font-semibold text-ink-soft">
-          Last pass: <b className="text-ink">{lp.answer.toUpperCase()}</b>
+        <p key={`${lp.bomb}:${state.passes}`} className="bp-chip text-sm font-semibold text-ink-soft">
+          {lp.from === myId ? "You passed with" : "Last pass:"} <b className="rounded-md bg-mintbg px-1.5 text-ink">{lp.answer.toUpperCase()}</b> ✓
         </p>
       )}
     </div>
   );
 }
 
-function HolderPanel({ state, prompt, seats, myId, onPass }: {
-  state: State; prompt: Prompt; seats: Seat[]; myId: string; onPass: (to: string, answer: string) => void;
+function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
+  state: State; prompt: Prompt; seats: Seat[]; myId: string; onPass: (to: string, answer: string) => void; hot: boolean;
 }) {
   const words = useWords();
   const [text, setText] = useState("");
@@ -216,9 +266,9 @@ function HolderPanel({ state, prompt, seats, myId, onPass }: {
   const targets = seats.filter((s) => s.playerId !== myId && state.lives[s.playerId] > 0);
 
   return (
-    <div className="card flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-4" style={{ background: "color-mix(in srgb, #f25f7a 14%, var(--color-paper))" }}>
+    <div className={`card flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-4 ${hot ? "bp-hot" : ""}`} style={{ background: `color-mix(in srgb, #f25f7a ${hot ? 26 : 14}%, var(--color-paper))` }}>
       <div className="flex items-center justify-between gap-2">
-        <span className="rounded-full border-2 border-ink bg-berry px-2.5 py-0.5 font-display text-sm font-bold text-white">You have the bomb!</span>
+        <span className={`rounded-full border-2 border-ink bg-berry px-2.5 py-0.5 font-display text-sm font-bold text-white ${hot ? "bp-jitter" : ""}`}>You have the bomb!</span>
         {prompt.kind === "letters" && <span className="text-xs font-bold text-ink-soft">3+ letters, no repeats</span>}
       </div>
       <div className="text-center"><PromptText prompt={prompt} big /></div>
@@ -376,6 +426,7 @@ function Ring({ state, seats, myId, holder, small, speed, sparks, online, boom, 
       {boom && (
         <div className="absolute inset-0 z-20 grid place-items-center">
           <div className="bp-flash absolute inset-[8%] rounded-full bg-butter" />
+          <Burst />
           <div className="card bp-boom relative flex flex-col items-center gap-1 px-5 py-3 text-center" style={{ background: "#ffe8a3" }}>
             <span className="font-display text-4xl font-bold tracking-wide text-berry-dark">BOOM!</span>
             <Sprite sprite={boom.seat.sprite} color={boom.seat.color} size={48} />
@@ -386,6 +437,24 @@ function Ring({ state, seats, myId, holder, small, speed, sparks, online, boom, 
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+const BURST_COLORS = ["#f25f7a", "#ffb238", "#ffe8a3", "#ff7a6b", "#fffdf8"];
+/** Confetti-ish blast: little balls flying out in a ring. */
+function Burst({ big }: { big?: boolean }) {
+  const n = big ? 16 : 12;
+  return (
+    <div className="bp-burst pointer-events-none absolute left-1/2 top-1/2" aria-hidden>
+      {Array.from({ length: n }, (_, k) => (
+        <i key={k} style={{
+          ["--a" as string]: `${(360 / n) * k + (k % 2) * 9}deg`,
+          ["--d" as string]: `${-(big ? 150 : 95) - (k % 3) * 22}px`,
+          background: BURST_COLORS[k % BURST_COLORS.length],
+          animationDelay: `${(k % 4) * 25}ms`,
+        }} />
+      ))}
     </div>
   );
 }
