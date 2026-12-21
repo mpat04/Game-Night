@@ -1,7 +1,9 @@
 "use client";
 
-import { fullDeck, type Face } from "./cards";
-import type { State } from "./logic";
+import type { Face } from "./deck";
+
+/** The parts of a card game's public state the dealer's deck needs to name every card. */
+export type DeckView = { faces: Record<number, Face>; reshuffles: { from: number[]; to: number[] }[] };
 
 /*
  * Everything that must stay on one device: the dealer's shuffled deck and each
@@ -41,13 +43,13 @@ function write(key: string, value: unknown) {
   try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full */ }
 }
 
-/** Drop secrets from earlier rounds so sessionStorage doesn't fill up. */
-export function sweep(roundKey: string) {
+/** Drop secrets from earlier rounds so sessionStorage doesn't fill up. `prefix` is the game's key prefix, e.g. "cambio". */
+export function sweep(prefix: string, roundKey: string) {
   try {
     const stale: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const k = sessionStorage.key(i);
-      if (k && k.startsWith("cambio:") && !k.startsWith(`cambio:${roundKey}:`)) stale.push(k);
+      if (k && k.startsWith(`${prefix}:`) && !k.startsWith(`${prefix}:${roundKey}:`)) stale.push(k);
     }
     stale.forEach((k) => sessionStorage.removeItem(k));
   } catch { /* ignore */ }
@@ -59,16 +61,17 @@ type Deck = { faces: Face[]; extra: Record<number, Face> };
 
 export class DealerDeck {
   private deck: Deck;
-  constructor(private key: string, jokers: boolean) {
+  /** `cards` is every face in the game's deck, in any order; it is shuffled once and kept for the round. */
+  constructor(private key: string, cards: Face[]) {
     const saved = read<Deck>(key);
-    if (saved && saved.faces?.length === fullDeck(jokers).length) this.deck = saved;
+    if (saved && saved.faces?.length === cards.length) this.deck = saved;
     else {
-      this.deck = { faces: shuffle(fullDeck(jokers)), extra: {} };
+      this.deck = { faces: shuffle(cards), extra: {} };
       write(key, this.deck);
     }
   }
 
-  faceOf(id: number, state: State): Face | null {
+  faceOf(id: number, state: DeckView): Face | null {
     if (id < this.deck.faces.length) return this.deck.faces[id];
     if (this.deck.extra[id]) return this.deck.extra[id];
     // A reshuffled card: deal out that whole reshuffle's faces in a fresh secret order.

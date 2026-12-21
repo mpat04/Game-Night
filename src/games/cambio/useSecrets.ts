@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Face } from "./cards";
+import { fullDeck, type Face } from "./cards";
 import type { State } from "./logic";
-import { DealerDeck, cryptoReady, loadKeyPair, open, seal, sweep, type KeyPair, type Sealed } from "./secret";
+import { DealerDeck, cryptoReady, loadKeyPair, open, seal, sweep, type KeyPair, type Sealed } from "../shared/cards/secret";
 
 type Signal = { t: "ask" } | { t: "see"; to: string; box: Sealed };
 export type Known = Record<number, { face: Face; at: number }>;
@@ -35,7 +35,7 @@ export function useSecrets({ state, myId, mySeat, roundKey, sendMove, sendSignal
   useEffect(() => { stateRef.current = state; });
 
   const deck = useMemo(
-    () => (isDealer && typeof window !== "undefined" ? new DealerDeck(`cambio:${roundKey}:deck`, state.rules.jokers) : null),
+    () => (isDealer && typeof window !== "undefined" ? new DealerDeck(`cambio:${roundKey}:deck`, fullDeck(state.rules.jokers)) : null),
     [isDealer, roundKey, state.rules.jokers],
   );
 
@@ -43,7 +43,7 @@ export function useSecrets({ state, myId, mySeat, roundKey, sendMove, sendSignal
   useEffect(() => {
     if (mySeat === null) return;
     if (!cryptoReady()) { queueMicrotask(() => setBroken(true)); return; }
-    sweep(roundKey);
+    sweep("cambio", roundKey);
     let live = true;
     loadKeyPair(`cambio:${roundKey}:key:${myId}`).then((k) => { if (live) setKeys(k); }, () => { if (live) setBroken(true); });
     return () => { live = false; };
