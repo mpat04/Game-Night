@@ -3,7 +3,7 @@
 import { Children, useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 /*
- * Card motion for the hidden-hand games: deal, draw, play to the pile, flip, books,
+ * Card motion for the hidden-hand games: deal, draw, play to the pile, flip,
  * spoon grabs. Plain CSS keyframes, hoisted once by React (style precedence). Elements
  * animate when they mount, so wrap each card in an element keyed by its card id.
  * Everything is switched off under prefers-reduced-motion.
@@ -21,20 +21,14 @@ const CSS = `
 .cm-from-left { animation: cm-from-left .28s cubic-bezier(.2,.9,.3,1.15) both; }
 @keyframes cm-flip { from { transform: perspective(500px) rotateY(90deg) } to { transform: perspective(500px) rotateY(0) } }
 .cm-flip { animation: cm-flip .32s ease-out both; backface-visibility: hidden; }
-@keyframes cm-book { from { transform: translateX(-36px) scale(.5) rotate(-8deg); opacity: 0 } 70% { transform: scale(1.15) } to { transform: none; opacity: 1 } }
-.cm-book { animation: cm-book .45s cubic-bezier(.2,.9,.3,1.2) both; }
 @keyframes cm-bump { 0% { transform: scale(1) } 35% { transform: scale(1.4) } 100% { transform: scale(1) } }
 .cm-bump { animation: cm-bump .35s ease-out; display: inline-block; }
-@keyframes cm-shake { 0%,100% { transform: none } 20% { transform: translateX(-5px) rotate(-1deg) } 40% { transform: translateX(5px) rotate(1deg) } 60% { transform: translateX(-3px) } 80% { transform: translateX(3px) } }
-.cm-shake { animation: cm-shake .45s ease-in-out; }
 @keyframes cm-grab { 0% { transform: translateY(-26px) rotate(-30deg) scale(1.4); opacity: 0 } 50% { opacity: 1 } 100% { transform: none; opacity: 1 } }
 .cm-grab { animation: cm-grab .4s cubic-bezier(.2,.9,.3,1.3) both; }
 @keyframes cm-nudge { 0%,100% { transform: translateY(0) } 50% { transform: translateY(-4px) } }
 .cm-nudge { animation: cm-nudge .6s ease-in-out 3; }
-@keyframes cm-bubble { from { transform: translateY(6px) scale(.7); opacity: 0 } to { transform: none; opacity: 1 } }
-.cm-bubble { animation: cm-bubble .25s cubic-bezier(.2,.9,.3,1.3) both; transform-origin: bottom left; }
 @media (prefers-reduced-motion: reduce) {
-  .cm-deal, .cm-draw, .cm-from-me, .cm-from-them, .cm-from-left, .cm-flip, .cm-book, .cm-bump, .cm-shake, .cm-grab, .cm-nudge, .cm-bubble { animation: none !important; }
+  .cm-deal, .cm-draw, .cm-from-me, .cm-from-them, .cm-from-left, .cm-flip, .cm-bump, .cm-grab, .cm-nudge { animation: none !important; }
 }
 `;
 

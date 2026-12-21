@@ -36,9 +36,9 @@ function useSpoonBots(state: State, deck: { faceOf: (id: number, s: State) => Fa
       const speed = s.botSpeed;
       for (const seat of chain(s)) {
         if (!isBot(s.players[seat]) || s.grabbed.includes(seat)) continue;
-        // Somebody has a spoon: grab one after a human-ish reaction time.
+        // Somebody has a spoon: grab one once it has had time to notice. People get no alert, so bots are slow too.
         if (s.grabbed.length) {
-          tm.react[seat] ??= now + speed * (0.5 + Math.random() * 1.3);
+          tm.react[seat] ??= now + speed * (1.2 + Math.random() * 2);
           if (now >= tm.react[seat]) { tm.react[seat] = now + 1500; sendMove({ t: "bot", seat, move: { t: "grab" } }); return; }
           continue;
         }
@@ -74,7 +74,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   });
   useSpoonBots(state, deck, sendMove);
   const seats = tableSeats(state.players, humanSeats);
-  const [note, setNote] = useState<{ text: string; at: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
 
   const me = mySeat;
   const n = state.players.length;
@@ -115,13 +115,14 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const canPass = live && inHand && !haveSpoon && state.checking !== me && front !== null && !!frontFace && !dealerAway;
   const fourKind = isSet(myFaces);
   const arrival = useArrivals(myIds, state.deal);
-  const urgent = live && inHand && !haveSpoon && state.grabbed.length > 0;
 
   const pass = (give: number) => { if (canPass && front !== null) sendMove({ t: "pass", front, give }); };
   const grab = () => {
     if (!inHand || haveSpoon || state.phase !== "play" || dealerAway) return;
+    // A false reach costs a moment, so hammering the button doesn't replace watching the table.
+    if (note) return;
     if (!state.grabbed.length) {
-      if (!fourKind) { setNote({ text: "Not yet! You need four of a kind (or a spoon to go missing).", at: (note?.at ?? 0) + 1 }); return; }
+      if (!fourKind) { setNote("Not yet! You need four of a kind (or a spoon to go missing)."); return; }
       if (state.checking !== null) return;
       sendMove({ t: "grab", ...(deck ? { faces: myFaces as Face[] } : {}) });
       return;
@@ -165,8 +166,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (!inHand) return state.alive[me] ? "Waiting…" : "You're out. Watch the spoons!";
     if (haveSpoon) return "You've got a spoon. Phew!";
     if (state.checking === me) return "Grabbing…";
-    if (fourKind && !state.grabbed.length) return "Four of a kind! Grab a spoon, quietly.";
-    if (state.grabbed.length) return "A spoon is gone! GRAB ONE!";
+    if (fourKind) return "Four of a kind! Grab a spoon, quietly.";
     if (front === null) return c[0] === me ? "Waiting for the deck…" : "Waiting for a card from your left…";
     return "Keep a card by tapping one to swap it out, or pass the new card on.";
   })();
@@ -181,20 +181,23 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {isBot(state.players[seat]) && <Tag>Bot</Tag>}
       {lettersOf(seat) && <Tag tone="berry">{lettersOf(seat)}</Tag>}
       {state.out[seat] ? <Tag>Left</Tag> : !state.alive[seat] ? <Tag>Out</Tag> : !isOnline(seat) && <Tag>Offline</Tag>}
-      {state.grabbed.includes(seat) && <SpoonIcon small />}
+      {!live && state.grabbed.includes(seat) && <SpoonIcon small />}
     </>
   );
+  // Grabs stay out of the log until the hand is over, so nobody is tipped off.
+  const dealtAt = state.log.findLast((e) => e.k === "deal")?.n ?? 0;
+  const quiet = (e: State["log"][number]) => live && e.n > dealtAt && (e.k === "first" || e.k === "grab" || e.k === "nope");
   const gone = live || state.phase === "setup" ? goneSeats(state.players, state.out, state.dealer, me, online, isBot) : [];
 
   return (
-    <div className={`flex flex-col gap-3 ${urgent ? "max-sm:pb-20" : ""}`}>
+    <div className="flex flex-col gap-3">
       <CardMotion />
       <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3"}`}>
         {order.map((seat) => (
           <SeatBox key={seat} seat={seats[seat]} name={name(seat)} turn={false} dim={!state.alive[seat]} tags={tags(seat)} compact={crowded}>
             {c.includes(seat) && live && (
               <div className="flex items-center gap-1 text-xs font-bold text-ink-soft">
-                {state.hands[seat].length ? <span className="flex">{state.hands[seat].map((id, i) => <span key={id} className={i ? "-ml-5 sm:-ml-7" : ""}>{state.faces[id] ? <CardFace face={state.faces[id]} size="xs" /> : <CardBack size="xs" />}</span>)}</span> : null}
+                {state.hands[seat].length ? <span className="flex">{state.hands[seat].map((id, i) => <span key={id} className={i ? "-ml-5 sm:-ml-7" : ""}><CardBack size="xs" /></span>)}</span> : null}
                 {(c[0] === seat ? 0 : state.queues[seat]?.length ?? 0) > 0 && <span>+{state.queues[seat].length} waiting</span>}
               </div>
             )}
@@ -203,8 +206,8 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       </div>
 
       <div className="card flex flex-col items-center gap-3 bg-butter/60 px-3 py-4">
-        <div key={state.grabbed.length > 0 ? "on" : "off"} className={`flex flex-wrap items-center justify-center gap-2 ${state.grabbed.length > 0 ? "cm-shake" : ""}`} aria-label={`${spoons - state.grabbed.length} of ${spoons} spoons left`}>
-          {Array.from({ length: spoons }, (_, i) => {
+        <div className="flex flex-wrap items-center justify-center gap-2" aria-label={live ? `${spoons - state.grabbed.length} of ${spoons} spoons left` : "Spoons"}>
+          {Array.from({ length: live ? spoons : Math.max(spoons, state.grabbed.length) }, (_, i) => {
             const holder = state.grabbed[i];
             return holder === undefined ? (
               <button
@@ -218,6 +221,9 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
               >
                 <SpoonIcon />
               </button>
+            ) : live ? (
+              // Taken: just an empty gap. Who has it stays secret until the hand is over.
+              <span key={`g${i}`} className="h-[52px] w-6" />
             ) : (
               <span key={`h${i}`} className="relative flex h-[52px] w-9 flex-col items-center justify-end" title={`${name(holder)} has it`}>
                 <span className="cm-grab absolute left-1/2 top-0 -translate-x-1/2"><SpoonIcon small /></span>
@@ -226,11 +232,11 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             );
           })}
         </div>
-        <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{note?.text ?? prompt}</p>
+        <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{note ?? prompt}</p>
         {inHand && live && (
           <button
-            className={`btn ${urgent ? "btn-primary animate-pulse max-sm:fixed max-sm:inset-x-4 max-sm:bottom-4 max-sm:z-30 max-sm:py-4 max-sm:text-2xl" : "btn-secondary"} touch-manipulation px-8 text-lg`}
-            disabled={haveSpoon || state.checking !== null || dealerAway}
+            className="btn btn-secondary touch-manipulation px-8 text-lg"
+            disabled={haveSpoon || state.checking === me || !!note || dealerAway}
             onClick={grab}
           >
             {haveSpoon ? "Got one!" : "Grab a spoon"}
@@ -294,7 +300,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
         </div>
       )}
 
-      <EventLog lines={state.log.filter((e) => e.k !== "refill").map((e) => ({ n: e.n, text: describe(e, name, state) }))} />
+      <EventLog lines={state.log.filter((e) => e.k !== "refill" && !quiet(e)).map((e) => ({ n: e.n, text: describe(e, name, state) }))} />
     </div>
   );
 }
