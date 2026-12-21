@@ -265,6 +265,17 @@ function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
 
   const targets = seats.filter((s) => s.playerId !== myId && state.lives[s.playerId] > 0);
 
+  // Laptop: press 1, 2, 3… to pick who gets it.
+  useEffect(() => {
+    if (!picking) return;
+    const key = (e: KeyboardEvent) => {
+      const n = Number(e.key);
+      if (Number.isInteger(n) && n >= 1 && n <= targets.length) { e.preventDefault(); onPass(targets[n - 1].playerId, picking); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [picking, targets, onPass]);
+
   return (
     <div className={`card flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-4 ${hot ? "bp-hot" : ""}`} style={{ background: `color-mix(in srgb, #f25f7a ${hot ? 26 : 14}%, var(--color-paper))` }}>
       <div className="flex items-center justify-between gap-2">
@@ -277,12 +288,13 @@ function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
         <div className="flex flex-col gap-2">
           <p className="text-center font-display text-lg font-semibold">Correct! Who gets it?</p>
           <div className="grid grid-cols-2 gap-2">
-            {targets.map((s) => (
-              <button key={s.playerId} className="btn btn-secondary btn-small justify-start"
+            {targets.map((s, k) => (
+              <button key={s.playerId} className="btn btn-secondary btn-small relative justify-start"
                 style={{ background: `color-mix(in srgb, ${getColor(s.color).hex} 25%, var(--color-paper))` }}
                 onClick={() => onPass(s.playerId, picking)}>
                 <Sprite sprite={s.sprite} color={s.color} size={26} />
                 <span className="truncate">{s.nickname}</span>
+                {k < 9 && <kbd className="ml-auto hidden rounded border-2 border-line bg-paper px-1 text-xs text-ink-soft [@media(pointer:fine)]:inline">{k + 1}</kbd>}
               </button>
             ))}
           </div>
