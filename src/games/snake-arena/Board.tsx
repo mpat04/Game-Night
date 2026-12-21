@@ -13,6 +13,7 @@ import {
 const MAX_PREDICT = 6; // ticks we run ahead of the last snapshot before waiting
 const FADE_MS = 700;
 const RESEND_TICKS = 4;
+const LEFT_MS = 5000;
 const INK = "#3d2c3e";
 
 type TurnSig = { k: "t"; q: [number, number][] };
@@ -74,9 +75,13 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   const lastCorrection = useRef(0);
   const amRefRef = useRef(amRef);
   const outcomeRef = useRef(outcome);
+  const onlineRef = useRef(online);
+  /** When each seated player was last seen gone (referee only). */
+  const goneSince = useRef<Record<string, number>>({});
   const [hud, setHud] = useState<Hud>(() => hudOf(boot.sim));
 
   useEffect(() => { outcomeRef.current = outcome; }, [outcome]);
+  useEffect(() => { onlineRef.current = online; }, [online]);
 
   useEffect(() => {
     anchor.current.time = performance.now();
@@ -207,6 +212,21 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         if (sim.tick % SNAPSHOT_EVERY === 0) snapDue = true;
       }
       if (!stepped) return;
+      // A player who left (gone a few seconds, longer than a refresh takes) drops out, so their
+      // snake can't steer on forever, or win, with nobody at the controls.
+      if (ref && sim.tick > cfg.startTick) {
+        let dropped = false;
+        const snakes = sim.snakes.map((s, i) => {
+          if (i >= pids.length) return s;
+          const pid = pids[i];
+          if (onlineRef.current.includes(pid)) { delete goneSince.current[pid]; return s; }
+          const since = goneSince.current[pid] ?? (goneSince.current[pid] = now);
+          if (!s.alive || now - since < LEFT_MS) return s;
+          dropped = true;
+          return { ...s, alive: false, died: sim.tick };
+        });
+        if (dropped) { sim = { ...sim, snakes }; snapDue = true; }
+      }
       simRef.current = sim;
       setHud(hudOf(sim));
       if (ref && (snapDue || finished(sim, cfg))) broadcastSnap(sim);
@@ -222,7 +242,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     };
     const t = setInterval(loop, 8);
     return () => clearInterval(t);
-  }, [cfg, tickMs, who, myId, mySeat, sendMove, broadcastSnap, flushTurns, turnsFor]);
+  }, [cfg, tickMs, who, myId, mySeat, pids, sendMove, broadcastSnap, flushTurns, turnsFor]);
 
   // ---- my input ----------------------------------------------------------------
   const turn = useCallback((dir: Dir) => {
