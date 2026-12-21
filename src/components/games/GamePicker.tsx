@@ -19,7 +19,11 @@ function savedSettings(game: AnyGame): { settings: Settings; bestOf: number } {
     // Only keep values that are still valid options.
     for (const def of game.settings) {
       const v = saved.settings?.[def.key];
-      if (def.options.some((o) => o.value === v)) base.settings[def.key] = v;
+      if (def.many) {
+        const on = typeof v === "string" ? v.split(",") : [];
+        const valid = def.options.map((o) => String(o.value)).filter((o) => on.includes(o));
+        if (valid.length) base.settings[def.key] = valid.join(",");
+      } else if (def.options.some((o) => o.value === v)) base.settings[def.key] = v;
     }
     if (BEST_OF_OPTIONS.includes(saved.bestOf)) base.bestOf = saved.bestOf;
   } catch { /* ignore */ }
@@ -194,6 +198,7 @@ function GameSetup({ game, players, myId, onStart }: {
             label={def.label}
             help={def.help}
             options={def.options}
+            many={def.many}
             value={settings[def.key]}
             onChange={(v) => update({ bestOf, settings: { ...settings, [def.key]: v } })}
           />
