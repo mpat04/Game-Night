@@ -58,7 +58,7 @@ export const imposter: GameDefinition<State, Move, Seats> = {
     {
       key: "imposterSees",
       label: "Imposter sees",
-      help: "Similar word: the imposter gets a close but different word and doesn't know they're the imposter.",
+      help: "Similar word: the imposter gets a different word from the same category and doesn't know they're the imposter.",
       options: [
         { value: "nothing", label: "Nothing" },
         { value: "category", label: "The category" },

@@ -20,6 +20,18 @@ type Sig = { wgr: 1; count?: number; score?: number; left?: number; hello?: 1 };
 type Feedback = { text: string; kind: "good" | "dup" | "bad"; id: number };
 type Drag = { id: number; down: number; moved: boolean; x: number; y: number };
 
+const CSS = `
+@keyframes wgr-tile { 0%{transform:translateY(2px) scale(1)} 45%{transform:translateY(1px) scale(1.12)} 100%{transform:translateY(2px) scale(1)} }
+.wgr-on { animation: wgr-tile .18s ease-out; }
+@keyframes wgr-good { 0%{transform:scale(1)} 40%{transform:scale(1.14) rotate(-3deg)} 100%{transform:scale(1)} }
+.wgr-good { animation: wgr-good .35s ease-out; }
+@keyframes wgr-bad { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-5px)} 50%{transform:translateX(5px)} 75%{transform:translateX(-3px)} }
+.wgr-bad { animation: wgr-bad .3s ease-in-out; }
+@keyframes wgr-tick { 0%,100%{transform:scale(1)} 50%{transform:scale(1.18)} }
+.wgr-hurry { animation: wgr-tick 1s ease-in-out infinite; display:inline-block; }
+@media (prefers-reduced-motion: reduce) { .wgr-on,.wgr-good,.wgr-bad,.wgr-hurry { animation: none; } }
+`;
+
 function load(key: string): Saved | null {
   try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); } catch { return null; }
 }
@@ -61,11 +73,22 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
 
   // ---- hand in at zero; the referee calls time after a grace period -------------
   const sentRef = useRef(false);
-  useEffect(() => {
-    if (!playing || mySub || outcome || sentRef.current || !timeUp) return;
+  const handIn = useCallback(() => {
+    if (sentRef.current) return;
     sentRef.current = true;
     sendMove({ type: "words", words: foundRef.current, name: me?.nickname });
-  }, [playing, mySub, outcome, timeUp, sendMove, me]);
+  }, [sendMove, me]);
+  useEffect(() => {
+    if (!playing || mySub || outcome || !timeUp) return;
+    handIn();
+  }, [playing, mySub, outcome, timeUp, handIn]);
+  // "Done" asks once more before handing in early.
+  const [sure, setSure] = useState(false);
+  useEffect(() => {
+    if (!sure) return;
+    const t = setTimeout(() => setSure(false), 3000);
+    return () => clearTimeout(t);
+  }, [sure]);
 
   const referee = refereeOf(seats, online);
   const closeRef = useRef(false);
@@ -288,31 +311,32 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
   if (outcome) headline = <span>Round over · tap a word to see it on the grid</span>;
   else if (canPlay && current) headline = <span className="text-2xl tracking-wide">{current.toUpperCase()}</span>;
   else if (fb) headline = null;
-  else if (playing && (timeUp || mySub)) headline = <span>Time&apos;s up! Waiting for everyone&hellip;</span>;
+  else if (playing && (timeUp || mySub)) headline = <span>{timeUp ? "Time's up!" : "Handed in!"} Waiting for everyone&hellip;</span>;
   else if (!playing) headline = <span className="text-ink-soft">Watching the race</span>;
   else headline = <span className="text-ink-soft">{dict ? "Drag across letters to make words" : "Loading words…"}</span>;
 
   return (
     <div className="flex flex-col gap-2 select-none">
-      <Standings seats={seats} myId={myId} state={state} peers={peers} mine={playing ? { count: found.length, score: myScore } : null} over={!!outcome} />
+      <style>{CSS}</style>
+      {seats.length > 1 && <Standings seats={seats} myId={myId} state={state} peers={peers} mine={playing ? { count: found.length, score: myScore } : null} over={!!outcome} />}
 
       <div className="flex flex-col items-center gap-3 lg:flex-row lg:items-start lg:justify-center">
-        <div className="flex w-full flex-col items-center gap-2" style={{ maxWidth: "min(100%, 560px, max(280px, calc(100dvh - 330px)))" }}>
+        <div className="flex w-full flex-col items-center gap-2" style={{ maxWidth: outcome ? "min(100%, 420px)" : "min(100%, 560px, max(280px, calc(100dvh - 330px)))" }}>
           <div className="card flex min-h-14 w-full items-center gap-2 px-3 py-1.5 font-display font-semibold">
             <span className={`min-w-14 tabular-nums text-xl ${hurry ? "text-berry-dark" : ""}`} aria-label="Time left">
-              {outcome ? "0:00" : fmtClock(left)}
+              <span className={hurry ? "wgr-hurry" : ""}>{outcome ? "0:00" : fmtClock(left)}</span>
             </span>
             <div className="relative flex min-w-0 flex-1 items-center justify-center text-center" aria-live="polite">
               {headline}
               {fb && !(canPlay && current) && (
-                <span key={fb.id} className={`pop-in max-w-full truncate whitespace-nowrap rounded-full border-2 border-ink px-3 py-0.5 text-base sm:text-lg ${fb.kind === "good" ? "bg-mintbg" : fb.kind === "dup" ? "bg-butter" : "bg-[#ffd6dd]"}`}>
+                <span key={fb.id} className={`${fb.kind === "good" ? "pop-in" : "wgr-bad"} max-w-full truncate whitespace-nowrap rounded-full border-2 border-ink px-3 py-0.5 text-base sm:text-lg ${fb.kind === "good" ? "bg-mintbg" : fb.kind === "dup" ? "bg-butter" : "bg-[#ffd6dd]"}`}>
                   {fb.text}
                 </span>
               )}
             </div>
             {playing && (
               <span className="min-w-14 text-right text-sm leading-tight">
-                <b className="text-xl tabular-nums">{final ? final.score : myScore}</b> pts<br />
+                <b key={final ? "final" : myScore} className={`inline-block text-xl tabular-nums ${!final && myScore ? "wgr-good" : ""}`}>{final ? final.score : myScore}</b> pts<br />
                 <span className="text-ink-soft">{plural(final ? final.words.length : found.length, "word")}</span>
               </span>
             )}
@@ -337,7 +361,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
                 return (
                   <div key={i} className="p-[5%]" role="gridcell" aria-label={face(t)} aria-selected={on}>
                     <div
-                      className="grid h-full w-full place-items-center rounded-[22%] border-[3px] border-ink font-display font-bold transition-transform duration-75"
+                      className={`grid h-full w-full place-items-center rounded-[22%] border-[3px] border-ink font-display font-bold transition-transform duration-75 ${on ? "wgr-on" : fl && flash?.kind === "good" ? "wgr-good" : fl ? "wgr-bad" : ""}`}
                       style={{
                         fontSize: `${(t === "qu" ? 34 : 46) / size}cqw`,
                         background: on ? lighten(myHex, 0.35) : fl ? flashBg : "#fffdf8",
@@ -380,7 +404,14 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
               <span className="flex-1 text-sm font-semibold text-ink-soft [@media(pointer:fine)]:hidden">
                 Swipe a word, or tap letters then Submit
               </span>
-              <button className="btn btn-secondary btn-small" disabled={!path.length && !typed} onClick={() => { setPath([]); setTyped(""); }}>Clear</button>
+              {!path.length && !typed ? (
+                <button className={`btn btn-small ${sure ? "btn-primary" : "btn-secondary"}`} onClick={() => (sure ? handIn() : setSure(true))}
+                  title="Hand in your words now">
+                  {sure ? "Hand in?" : "Done"}
+                </button>
+              ) : (
+                <button className="btn btn-secondary btn-small" onClick={() => { setPath([]); setTyped(""); }}>Clear</button>
+              )}
               <button className="btn btn-primary btn-small" disabled={!path.length && !typed} onClick={() => (typed ? submitTyped() : submitTapped())}>Submit</button>
             </div>
           )}
@@ -397,8 +428,8 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
                   <p className="text-sm text-ink-soft">Nothing yet. Longer words score more: 5 letters = 2, 6 = 3, 7 = 5, 8+ = 11.</p>
                 ) : (
                   <ul className="flex max-h-[50vh] flex-wrap gap-1.5 overflow-y-auto lg:max-h-[60vh]">
-                    {found.map((w) => (
-                      <li key={w} className="rounded-full border-2 border-line bg-cream px-2 py-0.5 font-display text-sm font-semibold uppercase">
+                    {found.map((w, i) => (
+                      <li key={w} className={`${i === 0 ? "pop-in bg-mintbg" : "bg-cream"} rounded-full border-2 border-line px-2 py-0.5 font-display text-sm font-semibold uppercase transition-colors duration-700`}>
                         {w} <span className="text-ink-soft">+{pointsFor(w)}</span>
                       </li>
                     ))}
@@ -488,7 +519,7 @@ function Results({ seats, myId, res, state, missed, pick, onPick, loading }: {
           const s = seatOf(r.id);
           const hex = getColor(s.color).hex;
           return (
-            <div key={r.id} className="card flex min-w-0 flex-col p-2.5" style={{ background: `color-mix(in srgb, ${hex} 12%, var(--color-paper))` }}>
+            <div key={r.id} className="card pop-in flex min-w-0 flex-col p-2.5" style={{ background: `color-mix(in srgb, ${hex} 12%, var(--color-paper))`, animationDelay: `${rank * 120}ms` }}>
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Sprite sprite={s.sprite} color={s.color} size={30} bounce={rank === 0 && r.score > 0 && r.score > (res[1]?.score ?? -1)} />
                 <div className="min-w-0 flex-1">
@@ -518,7 +549,7 @@ function Results({ seats, myId, res, state, missed, pick, onPick, loading }: {
         })}
       </div>
       <div className="card p-3">
-        <h3 className="font-display text-lg font-semibold">Best words nobody found</h3>
+        <h3 className="font-display text-lg font-semibold">{state.players.length === 1 ? "Best words you missed" : "Best words nobody found"}</h3>
         {missed ? (
           <>
             <p className="text-sm text-ink-soft">

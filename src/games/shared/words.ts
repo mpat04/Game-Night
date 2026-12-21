@@ -31,8 +31,15 @@ export function useWords(): Set<string> | null {
   useEffect(() => {
     if (words) return;
     let alive = true;
-    loadWords().then((w) => alive && setWords(w)).catch(() => {});
-    return () => { alive = false; };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // A flaky connection shouldn't leave the word games stuck on "Loading words…": keep retrying.
+    const attempt = (n: number) => {
+      loadWords().then((w) => alive && setWords(w)).catch(() => {
+        if (alive) timer = setTimeout(() => attempt(n + 1), Math.min(15_000, 1000 * 2 ** n));
+      });
+    };
+    attempt(0);
+    return () => { alive = false; clearTimeout(timer); };
   }, [words]);
   return words;
 }
