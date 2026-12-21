@@ -5,7 +5,7 @@ import { fullDeck, type Face } from "./cards";
 import type { State } from "./logic";
 import { DealerDeck, cryptoReady, loadKeyPair, open, seal, sweep, type KeyPair, type Sealed } from "../shared/cards/secret";
 
-type Signal = { t: "ask" } | { t: "see"; to: string; box: Sealed };
+type Signal = { t: "ask"; deal?: number } | { t: "see"; to: string; box: Sealed; deal?: number };
 export type Known = Record<number, { face: Face; at: number }>;
 
 /**
@@ -29,14 +29,18 @@ export function useSecrets({ state, myId, mySeat, roundKey, sendMove, sendSignal
   const isDealer = mySeat === state.dealer;
   const dealerId = state.players[state.dealer];
   const [keys, setKeys] = useState<KeyPair | null>(null);
-  const [known, setKnown] = useState<Known>({});
+  const deal = state.deal ?? 0;
+  // Card ids start over when someone deals afresh, so what I knew belongs to the old deal.
+  const [knownAt, setKnown] = useState<{ deal: number; known: Known }>({ deal, known: {} });
+  const known = knownAt.deal === deal ? knownAt.known : {};
+  const updateKnown = (f: (k: Known) => Known) => setKnown((cur) => ({ deal, known: f(cur.deal === deal ? cur.known : {}) }));
   const [broken, setBroken] = useState(false);
   const stateRef = useRef(state);
   useEffect(() => { stateRef.current = state; });
 
   const deck = useMemo(
-    () => (isDealer && typeof window !== "undefined" ? new DealerDeck(`cambio:${roundKey}:deck`, fullDeck(state.rules.jokers)) : null),
-    [isDealer, roundKey, state.rules.jokers],
+    () => (isDealer && typeof window !== "undefined" ? new DealerDeck(`cambio:${roundKey}:${deal}:deck`, fullDeck(state.rules.jokers)) : null),
+    [isDealer, roundKey, deal, state.rules.jokers],
   );
 
   // My key pair for this round.
@@ -83,20 +87,20 @@ export function useSecrets({ state, myId, mySeat, roundKey, sendMove, sendSignal
       const f = deck.faceOf(id, stateRef.current);
       if (f) add[id] = { face: f, at: Date.now() };
     }
-    queueMicrotask(() => setKnown((k) => ({ ...k, ...add })));
+    queueMicrotask(() => updateKnown((k) => ({ ...k, ...add })));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- grantKey tracks the ids
-  }, [deck, grantKey]);
+  }, [deck, grantKey, deal]);
 
   // A fresh grant (say, peeking the same card again) should show the card afresh.
   useEffect(() => {
     if (deck || !myGrants?.length) return;
-    queueMicrotask(() => setKnown((k) => {
+    queueMicrotask(() => updateKnown((k) => {
       const next = { ...k };
       for (const id of myGrants) delete next[id];
       return next;
     }));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- grantKey tracks the ids
-  }, [deck, grantKey]);
+  }, [deck, grantKey, deal]);
 
   // Signals: the dealer answers asks; everyone else opens answers meant for them.
   useEffect(() => onSignal((from, raw) => {
@@ -109,17 +113,20 @@ export function useSecrets({ state, myId, mySeat, roundKey, sendMove, sendSignal
       if (!ids?.length || !pub || from === myId) return;
       const faces: Record<number, Face> = {};
       for (const id of ids) { const f = deck.faceOf(id, s); if (f) faces[id] = f; }
-      void seal(keys, pub, faces).then((box) => sendSignal({ t: "see", to: from, box } satisfies Signal));
-    } else if (msg.t === "see" && msg.to === myId && from === s.players[s.dealer] && keys) {
+      if ((msg.deal ?? 0) !== (s.deal ?? 0)) return;
+      void seal(keys, pub, faces).then((box) => sendSignal({ t: "see", to: from, box, deal: s.deal } satisfies Signal));
+    } else if (msg.t === "see" && msg.to === myId && from === s.players[s.dealer] && keys && (msg.deal ?? 0) === (s.deal ?? 0)) {
       const dealerPub = s.keys[from];
       if (!dealerPub) return;
       void open<Record<number, Face>>(keys, dealerPub, msg.box).then((faces) => {
         if (!faces) return;
         const now = Date.now();
-        setKnown((k) => {
+        const d = msg.deal ?? 0;
+        setKnown((cur) => {
+          const k = cur.deal === d ? cur.known : {};
           const next = { ...k };
           for (const [id, face] of Object.entries(faces)) if (!next[+id] || next[+id].face !== face) next[+id] = { face, at: now };
-          return next;
+          return { deal: d, known: next };
         });
       });
     }
@@ -129,10 +136,10 @@ export function useSecrets({ state, myId, mySeat, roundKey, sendMove, sendSignal
   const missing = !isDealer && !!keys && !!state.keys[dealerId] && published && (myGrants ?? []).some((id) => !known[id]);
   useEffect(() => {
     if (!missing) return;
-    sendSignal({ t: "ask" } satisfies Signal);
-    const t = setInterval(() => sendSignal({ t: "ask" } satisfies Signal), 1500);
+    sendSignal({ t: "ask", deal } satisfies Signal);
+    const t = setInterval(() => sendSignal({ t: "ask", deal } satisfies Signal), 1500);
     return () => clearInterval(t);
-  }, [missing, grantKey, sendSignal]);
+  }, [missing, grantKey, deal, sendSignal]);
 
   return { known, broken, ready: !!keys && published, deck };
 }

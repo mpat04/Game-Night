@@ -14,11 +14,14 @@ export function useBots({ state, deck, roundKey, moveCount, sendMove }: {
   sendMove: (m: Move) => void;
 }) {
   const memRef = useRef<Record<string, BotMemory> | null>(null);
-  const storeKey = `cambio:${roundKey}:bots`;
+  // A fresh deal (the dealer's device left) starts the bots' memory over: card ids start over too.
+  const storeKey = `cambio:${roundKey}:${state.deal ?? 0}:bots`;
+  const memKey = useRef(storeKey);
   const bots = state.players.map((id, seat) => ({ id, seat })).filter((b) => isBot(b.id));
 
   useEffect(() => {
     if (!deck || !bots.length) return;
+    if (memKey.current !== storeKey) { memKey.current = storeKey; memRef.current = null; }
     if (!memRef.current) {
       try { memRef.current = JSON.parse(sessionStorage.getItem(storeKey) ?? "null") ?? {}; } catch { memRef.current = {}; }
     }

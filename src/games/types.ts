@@ -34,6 +34,7 @@ export type InitContext<T extends Seats = [Seat, Seat]> = {
 /**
  * `headline` replaces the default "X wins!" title, e.g. for solo results like "Height 12!".
  * `winners` lets a team win together (each member scores a round win); `winner` stays the star.
+ * `winner` may also be a computer player's id, if the game lists it in `extraSeats`.
  */
 export type Outcome = { winner: string | null; winners?: string[]; reason?: string; headline?: string };
 
@@ -81,6 +82,15 @@ export interface GameDefinition<S, M, T extends Seats = [Seat, Seat]> {
   outcome(state: S): Outcome | null;
   /** Whose turn it is (for the header), or null for simultaneous / none. */
   turnOf?(state: S): string | null;
+  /**
+   * Computer players at the table (they aren't in the lobby, so the framework can't seat them).
+   * Listing them lets their round wins count in a best-of match, with their name on the scoreboard.
+   */
+  extraSeats?(state: S, seats: T): Seat[];
+  /** True once a player is no longer in this round (say, the table carried on without them), so "X dropped out" stops showing. */
+  isOut?(state: S, playerId: string): boolean;
+  /** Said after "X dropped out." while the round carries on, e.g. "The race goes on without them." */
+  dropNote?: string;
   Board: ComponentType<BoardProps<S, M, T>>;
   Thumbnail: ComponentType<{ size?: number }>;
 }
