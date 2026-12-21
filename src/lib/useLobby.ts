@@ -157,7 +157,12 @@ export function useLobby(code: string) {
         } else if (seat) {
           await join(seat, seat.joinedAt);
         } else if (r.locked && r.host_id !== id.playerId) {
-          setPhase("locked");
+          // Locked, but someone who was already in (e.g. left and came back) may return.
+          // For a stranger this only answers "locked" and adds nothing.
+          const j = await backend.joinLobby(code, id);
+          if (cancelled) return;
+          if (j.status === "kicked") { markKicked(code); setPhase("kicked"); }
+          else setPhase(j.status === "ok" ? "setup" : "locked");
         } else {
           setPhase("setup");
         }
