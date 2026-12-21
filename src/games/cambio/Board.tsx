@@ -220,6 +220,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     return tags;
   };
 
+  const best = over ? Math.min(...standings(state).map((r) => r.total)) : null;
   const isTurn = (seat: number) => (play && state.turn === seat && !state.give) || state.give?.by === seat;
 
   const seatHeader = (seat: number, big = false) => {
@@ -234,7 +235,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           <span key={t} className={`rounded-full border-2 border-ink px-1.5 text-[0.65rem] font-extrabold ${t === "Cambio!" ? "bg-berry text-white" : t === "Dealer" ? "bg-sky-soft" : "bg-butter"}`}>{t}</span>
         ))}
         {big && turn && !over && <span className="cb-turnchip rounded-full border-2 border-ink bg-mintbg px-1.5 text-[0.65rem] font-extrabold">{giving ? "Give a card" : "Your turn"}</span>}
-        {total !== null && !state.out[seat] && <b className="cb-score ml-auto rounded-full border-2 border-ink bg-mintbg px-1.5 text-xs tabular-nums">{total} pts</b>}
+        {total !== null && !state.out[seat] && <b className={`cb-score ml-auto rounded-full border-2 border-ink px-1.5 text-xs tabular-nums ${total === best ? "bg-butter" : "bg-mintbg"}`}>{total === best ? "★ " : ""}{total} pt{Math.abs(total) === 1 ? "" : "s"}</b>}
       </div>
     );
   };
