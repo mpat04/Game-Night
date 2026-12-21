@@ -90,6 +90,12 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     return () => clearTimeout(t);
   }, [armed]);
   useEffect(() => { if (!cambioOk && armed) queueMicrotask(() => setArmed(false)); }, [cambioOk, armed]);
+  // A quick double-tap shouldn't sail through the confirmation.
+  const armedAt = useRef(0);
+  const tapCambio = () => {
+    if (!armed) { armedAt.current = Date.now(); setArmed(true); }
+    else if (Date.now() - armedAt.current > 450) { setArmed(false); sendMove({ t: "cambio" }); }
+  };
 
   /** The face this device may show for a card, if any. */
   const faceFor = (id: number, seat: number | null): Face | null => {
@@ -154,7 +160,8 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
         data-cid={id}
         data-cslot={`${seat}:${slot}`}
         aria-label={`${name(seat)}: card ${slot + 1}${face ? `, ${faceLabel(face)}` : ""}`}
-        className={`relative block rounded-xl transition-[translate] duration-150 ${act ? "cb-tappable cursor-pointer hover:-translate-y-1 focus-visible:-translate-y-1" : "cursor-default"} ${isPicked ? "-translate-y-1.5" : ""}`}
+        style={state.phase === "setup" ? { animationDelay: `${(slot * n + seat) * 45}ms` } : undefined}
+        className={`relative block rounded-xl transition-[translate] duration-150 ${state.phase === "setup" ? "cb-deal" : ""} ${act ? "cb-tappable cursor-pointer hover:-translate-y-1 focus-visible:-translate-y-1" : "cursor-default"} ${isPicked ? "-translate-y-1.5" : ""}`}
       >
         <FlipCard face={face} size={size} delay={over ? Math.min(order * 45, 1600) : 0} />
         {ends !== null && <span key={ends} className="cb-peekbar pointer-events-none absolute inset-x-1 bottom-1 h-1 rounded-full bg-berry" style={{ animationDuration: `${Math.max(0, ends - now)}ms` }} />}
@@ -340,7 +347,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       if (takeAllowed) buttons.push(<button key="take" className="btn btn-secondary" onClick={() => sendMove({ t: "take" })}>Take {faceLabel(topFace!)}{keyHint("T")}</button>);
       if (state.caller === null) {
         buttons.push(
-          <button key="cambio" className={`btn ${armed ? "btn-primary cb-armed" : "btn-mint"}`} onClick={() => (armed ? (setArmed(false), sendMove({ t: "cambio" })) : setArmed(true))} aria-pressed={armed}>
+          <button key="cambio" className={`btn ${armed ? "btn-primary cb-armed" : "btn-mint"}`} onClick={tapCambio} aria-pressed={armed}>
             {armed ? "Yes, call Cambio!" : "Call Cambio"}{keyHint("C")}
           </button>,
         );
@@ -380,7 +387,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       if ((k === "d" || k === " ") && canDraw) { e.preventDefault(); sendMove({ t: "draw" }); }
       else if (k === "t" && takeAllowed) sendMove({ t: "take" });
       else if (k === "x" && canDiscard) sendMove({ t: "discard" });
-      else if (k === "c" && cambioOk) { if (armed) { setArmed(false); sendMove({ t: "cambio" }); } else setArmed(true); }
+      else if (k === "c" && cambioOk) tapCambio();
       else if (k === "y" && !busyTurn && state.step === "decide") sendMove({ t: "decide", swap: true });
       else if (k === "n" && !busyTurn && state.step === "decide") sendMove({ t: "decide", swap: false });
       else if (k === "k" && !busyTurn && state.step === "power") sendMove({ t: "skip" });
@@ -398,6 +405,15 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  // Bring my hand into view when I need it: memorising, my turn, or handing over a card.
+  const handRef = useRef<HTMLDivElement>(null);
+  const needHand = !amOut && me !== null && ((state.phase === "setup" && !state.ready[me]) || myTurn || !!giving);
+  useEffect(() => {
+    if (!needHand) return;
+    const t = setTimeout(() => handRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }), 350);
+    return () => clearTimeout(t);
+  }, [needHand]);
 
   useCardMotion(rootRef, state, moveCount);
   const banner = useCambioBanner(state, name);
@@ -426,7 +442,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
 
       {/* Me */}
       {me !== null && (
-        <div className={`card flex flex-col items-center gap-2 p-3 transition-shadow duration-300 ${amOut ? "opacity-60" : ""} ${(myTurn || giving) && !over ? "cb-myturn" : ""}`}>
+        <div ref={handRef} className={`card flex scroll-mb-3 flex-col items-center gap-2 p-3 transition-shadow duration-300 ${amOut ? "opacity-60" : ""} ${(myTurn || giving) && !over ? "cb-myturn" : ""}`}>
           <div className="w-full max-w-sm">{seatHeader(me, true)}</div>
           {renderHand(me, "lg")}
           {!over && <p className="text-center text-xs font-semibold text-ink-soft">Top row: far cards · Bottom row: the two you peeked at the start{state.hands[me].length > HAND ? " · Extras: penalty cards" : ""}</p>}
@@ -595,11 +611,13 @@ const CSS = `
 @keyframes cb-row { from { transform: translateX(-12px); opacity: 0; } to { transform: none; opacity: 1; } }
 .cb-row { animation: cb-row 0.35s ease-out both; }
 .cb-score { animation: pop-in 0.35s cubic-bezier(0.2, 0.9, 0.3, 1.3) both; animation-delay: 0.5s; }
+@keyframes cb-deal { from { transform: translateY(-36px) scale(0.6) rotate(-10deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.cb-deal { animation: cb-deal 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
 .cb-kbd { display: none; }
 @media (hover: hover) and (pointer: fine) { .cb-kbd { display: inline-block; } }
 @media (prefers-reduced-motion: reduce) {
   .cb-flip-inner { transition: none; }
-  .cb-tappable:not(:disabled), .cb-banner, .cb-armed, .cb-row, .cb-score { animation: none; }
+  .cb-tappable:not(:disabled), .cb-banner, .cb-armed, .cb-row, .cb-score, .cb-deal { animation: none; }
   .cb-peekbar { animation: none; display: none; }
 }
 `;
