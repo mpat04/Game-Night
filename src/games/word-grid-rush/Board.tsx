@@ -321,7 +321,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
       {seats.length > 1 && <Standings seats={seats} myId={myId} state={state} peers={peers} mine={playing ? { count: found.length, score: myScore } : null} over={!!outcome} />}
 
       <div className="flex flex-col items-center gap-3 lg:flex-row lg:items-start lg:justify-center">
-        <div className="flex w-full flex-col items-center gap-2" style={{ maxWidth: "min(100%, 560px, max(280px, calc(100dvh - 330px)))" }}>
+        <div className="flex w-full flex-col items-center gap-2" style={{ maxWidth: outcome ? "min(100%, 420px)" : "min(100%, 560px, max(280px, calc(100dvh - 330px)))" }}>
           <div className="card flex min-h-14 w-full items-center gap-2 px-3 py-1.5 font-display font-semibold">
             <span className={`min-w-14 tabular-nums text-xl ${hurry ? "text-berry-dark" : ""}`} aria-label="Time left">
               <span className={hurry ? "wgr-hurry" : ""}>{outcome ? "0:00" : fmtClock(left)}</span>
@@ -519,7 +519,7 @@ function Results({ seats, myId, res, state, missed, pick, onPick, loading }: {
           const s = seatOf(r.id);
           const hex = getColor(s.color).hex;
           return (
-            <div key={r.id} className="card flex min-w-0 flex-col p-2.5" style={{ background: `color-mix(in srgb, ${hex} 12%, var(--color-paper))` }}>
+            <div key={r.id} className="card pop-in flex min-w-0 flex-col p-2.5" style={{ background: `color-mix(in srgb, ${hex} 12%, var(--color-paper))`, animationDelay: `${rank * 120}ms` }}>
               <div className="mb-1.5 flex items-center gap-1.5">
                 <Sprite sprite={s.sprite} color={s.color} size={30} bounce={rank === 0 && r.score > 0 && r.score > (res[1]?.score ?? -1)} />
                 <div className="min-w-0 flex-1">
