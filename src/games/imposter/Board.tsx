@@ -79,7 +79,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
         {state.phase === "done" ? (
           <Reveal state={state} seats={seats} myId={myId} />
         ) : playing ? (
-          <SecretCard key={roundKey} state={state} myId={myId} />
+          <SecretCard key={roundKey} state={state} myId={myId} compact={state.phase !== "reveal"} />
         ) : (
           <div className="card p-4 text-center font-display text-lg font-semibold text-ink-soft">
             You&apos;re watching. The word stays secret until the end.
@@ -135,7 +135,8 @@ function blockedBy(state: State): string[] {
 
 // ---- secret card ------------------------------------------------------------
 
-function SecretCard({ state, myId }: { state: State; myId: string }) {
+/** After everyone has peeked, the card shrinks so the clue and vote controls sit higher up on phones. */
+function SecretCard({ state, myId, compact }: { state: State; myId: string; compact: boolean }) {
   const [open, setOpen] = useState(false);
   const secret = secretFor(state, myId);
   const cat = CATEGORIES[state.category].label;
@@ -169,11 +170,22 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
       type="button"
       {...hold}
       aria-label="Hold to see your secret"
-      className="card relative flex min-h-[150px] w-full touch-none select-none flex-col items-center justify-center gap-1 p-4 text-center sm:min-h-[180px]"
+      className={`card relative flex w-full touch-none select-none flex-col items-center justify-center gap-1 p-4 text-center transition-[min-height] duration-300 ${compact ? "min-h-[64px] py-2" : "min-h-[150px] sm:min-h-[180px]"}`}
       style={{ background: open ? (secret.imposter ? "#ffd6dc" : "#d8f5e9") : "#efe3f7", WebkitTouchCallout: "none" }}
     >
       <span key={open ? "open" : "shut"} className="ip-flip flex flex-col items-center gap-1">
-      {open ? (
+      {open && compact ? (
+        secret.imposter ? (
+          <span className="flex items-center gap-2 font-display text-xl font-bold text-berry-dark">
+            <ImposterMask size={32} /> Imposter{showCat ? <span className="text-base text-ink-soft">· {cat}</span> : null}
+          </span>
+        ) : (
+          <span className="flex items-baseline gap-2">
+            {showCat && <span className="text-xs font-extrabold uppercase text-ink-soft">{cat}</span>}
+            <span className="break-words font-display text-3xl font-bold">{secret.word}</span>
+          </span>
+        )
+      ) : open ? (
         secret.imposter ? (
           <>
             <ImposterMask size={56} />
@@ -191,6 +203,11 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
             </span>
           </>
         )
+      ) : compact ? (
+        <span className="flex items-center gap-2 font-display text-lg font-bold">
+          <span className="text-2xl" aria-hidden>🤫</span> Hold to peek again
+          <span className="hidden text-sm font-semibold text-ink-soft [@media(pointer:fine)]:inline">· or hold Space</span>
+        </span>
       ) : (
         <>
           <span className="text-4xl" aria-hidden>🤫</span>

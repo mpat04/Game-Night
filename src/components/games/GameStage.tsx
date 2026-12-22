@@ -123,6 +123,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           key={`${session.id}:${session.round}`}
           seats={table}
           winner={outcome.winner}
+          winners={outcome.winners}
           reason={outcome.reason}
           headline={outcome.headline}
           myId={myId}
@@ -276,8 +277,8 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
   );
 }
 
-function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
-  seats: Seat[]; winner: string | null; reason?: string; headline?: string; myId: string; matchOver: boolean; champion: Seat | null;
+function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
+  seats: Seat[]; winner: string | null; winners?: string[]; reason?: string; headline?: string; myId: string; matchOver: boolean; champion: Seat | null;
   wins: number[]; bestOf: number; isHost: boolean;
   onNext: () => void; onRematch: () => void; onChangeGame: () => void; onEnd: () => void;
 }) {
@@ -297,7 +298,9 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
   const sub = matchOver && bestOf > 1 ? `${duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`}${champion ? "" : `. ${last}`}` : reason;
 
   // Celebrate when I won (the round, or the whole match).
-  const iWon = !!star && (star.playerId === myId || (matchOver && champion?.playerId === myId));
+  // A team win (e.g. Imposter's crew) celebrates every member, unless a match champion says otherwise.
+  const team = !(matchOver && bestOf > 1) && !roundWinner && winners?.length ? seats.filter((s) => winners.includes(s.playerId)) : null;
+  const iWon = (!!star && (star.playerId === myId || (matchOver && champion?.playerId === myId))) || !!team?.some((s) => s.playerId === myId);
 
   if (hidden) {
     return (
@@ -311,7 +314,7 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
       {iWon && <Confetti />}
       <div className="card pop-in w-full max-w-sm p-6 text-center">
         <div className="mb-2 flex flex-wrap justify-center gap-2">
-          {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : seats.map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
+          {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : (team ?? seats).map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
         </div>
         <h2 id="result-title" className="font-display text-3xl font-bold">{title}</h2>
         {sub && <p className="mt-1 text-ink-soft">{sub}</p>}
