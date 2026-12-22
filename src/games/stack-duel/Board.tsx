@@ -43,6 +43,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     if (newBest && finalHeight !== null) try { localStorage.setItem(bestKey, String(finalHeight)); } catch { /* ignore */ }
   }, [newBest, finalHeight, bestKey]);
 
+  const [touchOnly] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(hover: none) and (pointer: coarse)").matches);
   const [reduceMotion] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 460 });
@@ -99,32 +100,41 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     if (!auto && typeof navigator !== "undefined" && "vibrate" in navigator) navigator.vibrate?.(15);
   }, [fresh, state, track.start, sendMove]);
 
+  // Tapping (or Space) out of turn gives the hint bar a little shake instead of doing nothing.
+  const [nudge, setNudge] = useState({ k: 0, at: -9 });
+  const poke = useCallback(() => setNudge((n) => ({ k: n.k + 1, at: performance.now() / 1000 })), []);
+  const live = mySeat !== null && !state.toppled && state.turn < MAX_BLOCKS;
+
   // Space to drop.
   useEffect(() => {
-    if (!myTurn) return;
+    if (!live) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" && e.key !== " ") return;
+      if (e.code !== "Space" && e.key !== " " && e.key !== "Enter" && e.key !== "ArrowDown") return;
       const t = e.target as HTMLElement | null;
       if (t && t.closest("button, input, textarea, select, [contenteditable=true]")) return;
       e.preventDefault();
-      if (!e.repeat) drop(false);
+      if (e.repeat) return;
+      if (myTurn) drop(false);
+      else poke();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [myTurn, drop]);
+  }, [live, myTurn, drop, poke]);
 
-  // Turn timer: the dropper auto-drops at 0; everyone else backs it up 5s later (duplicates are rejected).
+  // Turn timer: the dropper auto-drops at 0; everyone else backs it up 5s later (duplicates are rejected),
+  // or right away if the dropper has left the lobby.
   const timed = state.timer > 0 && !toppled && state.turn < MAX_BLOCKS;
   const secs = useCountdown(timed ? `${roundKey}:${state.turn}:${state.seat}` : null, timed ? state.timer : null);
+  const dropperHere = online.includes(seats[active].playerId);
   useEffect(() => {
     if (secs !== 0 || mySeat === null || !fresh) return;
     if (mySeat === active) {
       drop(true);
       return;
     }
-    const t = setTimeout(() => drop(true), 5000);
+    const t = setTimeout(() => drop(true), dropperHere ? 5000 : 400);
     return () => clearTimeout(t);
-  }, [secs, mySeat, active, fresh, drop]);
+  }, [secs, mySeat, active, fresh, drop, dropperHere]);
 
   // 3+ players: if the dropper has left the lobby, the first player still here skips them for good.
   const activeGone = seats.length >= 3 && !toppled && state.turn < MAX_BLOCKS && !online.includes(seats[active].playerId);
@@ -173,6 +183,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
   const under = n > 0 ? lv[n - 1] : null;
   const perfect = !!lastBlock && !!under && Math.abs(lastBlock.x - under.x) <= 6;
   const milestone = n > 0 && n % 10 === 0;
+  // "Your drop!" waits for a landing badge to clear so the two don't pile up.
+  const cueFrom = dropAt !== null && (perfect || milestone) ? FALL + 1.1 : 0;
   const badge = sinceLand >= 0 && sinceLand < 1.1 ? (milestone ? `Height ${n}!` : perfect ? "Perfect!" : null) : null;
 
   // Which blocks are in the falling group?
@@ -224,7 +236,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
   const nextNextW = state.turn + 1 < MAX_BLOCKS ? state.widths[state.turn + 1] / 100 : null;
 
   const onPointerDown = (e: React.PointerEvent) => {
-    if (!myTurn || e.button > 0) return;
+    if (e.button > 0) return;
+    if (!myTurn) {
+      if (live) poke();
+      return;
+    }
     e.preventDefault();
     drop(false);
   };
@@ -234,8 +250,10 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     : toppled
     ? `${seats[toppled.by].nickname} ${toppled.miss ? "missed the tower!" : "toppled the tower!"}`
     : state.turn >= MAX_BLOCKS ? "Sky high!"
-      : myTurn ? "Tap anywhere to drop (or press Space)"
+      : myTurn && secs !== null && secs <= 3 ? `Hurry! It drops by itself in ${secs}…`
+      : myTurn ? touchOnly ? "Tap anywhere to drop!" : "Click or press Space to drop"
         : activeGone ? `${seats[active].nickname} left · skipping their turn…`
+        : !dropperHere ? `${seats[active].nickname} left · ${secs !== null ? "their block drops when time runs out" : "waiting for them to come back"}`
         : mySeat === null ? `${seats[active].nickname} is aiming…`
           : `${seats[active].nickname} is aiming… get ready`;
 
@@ -433,7 +451,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
             </span>
           </div>
         )}
-        {myTurn && !toppled && elapsed < 1.4 && (
+        {myTurn && !toppled && (!solo || state.turn === 0) && elapsed >= cueFrom && elapsed < cueFrom + 1.4 && (
           <div className="pointer-events-none absolute inset-x-0 top-[22%] flex justify-center">
             <span className="pop-in rounded-full border-[3px] border-ink px-4 py-1 font-display text-xl font-bold" style={{ background: lighten(hex(active), 0.5) }}>
               Your drop!
@@ -444,11 +462,18 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
 
       <div className="border-t-[3px] border-ink px-3 py-2 text-center font-display font-semibold"
         style={{ background: toppled ? "#ffe8a3" : lighten(hex(active), 0.7) }}>
-        {hint}
+        <span key={nudge.k} className={`inline-block ${nudge.k ? "sd-nudge" : ""}`}>{now - nudge.at < 1.6 && !myTurn && live ? `Not your turn yet · ${hint}` : hint}</span>
       </div>
+      <style>{SD_CSS}</style>
     </div>
   );
 }
+
+const SD_CSS = `
+@keyframes sd-nudge { 0%, 100% { transform: none; } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(3px); } }
+.sd-nudge { animation: sd-nudge 360ms ease-in-out; }
+@media (prefers-reduced-motion: reduce) { .sd-nudge { animation: none; } }
+`;
 
 function rampLabel(d: number) {
   return d < 0.25 ? "Warm-up" : d < 0.6 ? "Getting tricky" : d < 1 ? "Hard" : "Max difficulty";

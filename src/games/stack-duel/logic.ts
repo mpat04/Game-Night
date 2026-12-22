@@ -227,7 +227,7 @@ export function outcomeOf(s: State): Outcome | null {
     const n = s.blocks.length - 1;
     const reason = s.toppled.miss
       ? `The block missed the tower at height ${n}.`
-      : `The tower toppled at ${s.blocks.length} blocks.`;
+      : `The tower toppled at height ${n}.`;
     return { winner, reason };
   }
   if (!s.toppled && s.turn >= MAX_BLOCKS) return { winner: null, reason: `${MAX_BLOCKS} blocks: the tower touched the clouds!` };

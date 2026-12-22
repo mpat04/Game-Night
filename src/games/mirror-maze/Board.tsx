@@ -27,7 +27,7 @@ function load(key: string): Saved | null {
   try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); } catch { return null; }
 }
 
-export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online }: BoardProps<State, Move, Seats>) {
+export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online, holdResult }: BoardProps<State, Move, Seats>) {
   const { size, cells, exit, dist } = state;
   const playing = mySeat !== null;
   const showOpp = settings.showOpponent === true;
@@ -118,6 +118,15 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     }
   }, [playing, myRec, outcome, firstOut, myIdx, exit, started, goAt, timeUp, dist, size, sendMove]);
 
+  // Let the flag burst play and everyone's final spot show for a moment before the result card.
+  const over = !!outcome;
+  useEffect(() => {
+    if (!over || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    holdResult?.(true);
+    const t = setTimeout(() => holdResult?.(false), 1500);
+    return () => { clearTimeout(t); holdResult?.(false); };
+  }, [over, holdResult]);
+
   const onlineKey = online.join(",");
   // Time's up but someone left the lobby: report their last known spot so the round can end.
   const peersRef = useRef<Record<string, Peer>>({});
@@ -200,10 +209,17 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     return true;
   }, [cells, size, exit, moveTo]);
 
+  // Walking into a wall gives a little bump that way, so a wrong arrow isn't silently ignored.
+  const [bump, setBump] = useState<{ k: number; d: Dir }>({ k: 0, d: N });
   const startRun = useCallback((d: Dir) => {
     autoTurned.current = false;
     lastDir.current = null;
+    const before = posRef.current;
     run.current = step(d, true) ? d : null;
+    if (!run.current && posRef.current === before && !frozenRef.current) {
+      setBump((b) => ({ k: b.k + 1, d }));
+      if (typeof navigator !== "undefined") navigator.vibrate?.(8);
+    }
   }, [step]);
   const press = useCallback((d: Dir) => {
     held.current = [...held.current.filter((k) => k !== d), d];
@@ -434,9 +450,13 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   } else if (!outcome && (myRec || firstOut)) {
     status = <span>{myRec?.kind === "finish" ? `You made it in ${fmtTime(myRec.ms)}!` : firstOut ? `${firstOut.nickname} escaped first!` : "Time's up!"} Settling the result…</span>;
   } else if (outcome) {
+    const winnerSeat = seats.find((x) => x.playerId === outcome.winner);
+    const winnerRec = outcome.winner ? state.recs[outcome.winner] : undefined;
     status = (
       <span>
-        {myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}` : "Round over"}
+        {myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}`
+          : winnerRec?.kind === "finish" && winnerSeat ? `${winnerSeat.nickname} escaped in ${fmtTime(winnerRec.ms)}`
+            : limitMs ? "Time's up!" : "Round over"}
         {newBest ? " · New best!" : solo && best !== null ? ` · Best ${fmtTime(best)}` : ""}
       </span>
     );
@@ -449,7 +469,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     status = (
       <div className="flex w-full items-center justify-between gap-2">
         <span className={`tabular-nums ${hurry ? "text-berry-dark" : ""}`}>
-          {limitMs ? "⏳ " : "⏱ "}{started ? clock(shown, !!limitMs) : clock(limitMs, true)}
+          {limitMs ? "⏳ " : "⏱ "}{clock(started ? shown : limitMs, !!limitMs)}
         </span>
         {solo ? (
           <span className="truncate text-sm text-ink-soft">{best !== null ? `Best ${fmtTime(best)}` : "Solo time trial"}</span>
@@ -499,8 +519,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
                 fill="none" stroke={lighten(myHex, 0.25)} strokeWidth={Math.max(3, cell * 0.26)} strokeLinecap="round" strokeLinejoin="round" opacity={0.75}
               />
             )}
-            <ExitFlag x={pad + ex * cell} y={pad + ey * cell} cell={cell} waving={myIdx === exit && playing} />
-            {myIdx === exit && playing && started && (
+            <ExitFlag x={pad + ex * cell} y={pad + ey * cell} cell={cell} waving={(myIdx === exit && playing) || Object.values(state.recs).some((r) => r.kind === "finish")} />
+            {((myIdx === exit && playing && started) || Object.values(state.recs).some((r) => r.kind === "finish")) && (
               <g className="mm-burst" style={{ transformOrigin: `${pad + (ex + 0.5) * cell}px ${pad + (ey + 0.5) * cell}px` }} pointerEvents="none">
                 {Array.from({ length: 10 }, (_, k) => {
                   const a = (k / 10) * Math.PI * 2;
@@ -519,8 +539,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
                 <g key={t.seat.playerId} style={{ transform: `translate(${pad + t.x * cell + off}px, ${pad + t.y * cell + off}px)`, transition: "transform 95ms linear" }} opacity={t.ghost ? 0.7 : 1}>
                   {!t.ghost && playing && <circle cx={s / 2} cy={s / 2} r={s * (tracing ? 0.72 : 0.56)} fill={lighten(hex, tracing ? 0.35 : 0.55)} style={{ transition: "r 120ms" }} />}
                   {t.ghost || !playing ? <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} /> : (
-                    <g key={(t.x + t.y) % 2} className="mm-hop" style={{ transformOrigin: `${s / 2}px ${s}px` }}>
-                      <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} />
+                    <g key={`b${bump.k}`} className={bump.k ? "mm-bump" : undefined}
+                      style={{ "--bx": `${DX[bump.d] * cell * 0.2}px`, "--by": `${DY[bump.d] * cell * 0.2}px` } as React.CSSProperties}>
+                      <g key={(t.x + t.y) % 2} className="mm-hop" style={{ transformOrigin: `${s / 2}px ${s}px` }}>
+                        <Sprite sprite={t.seat.sprite} color={t.seat.color} size={s} />
+                      </g>
                     </g>
                   )}
                 </g>
@@ -563,11 +586,13 @@ function clock(ms: number, ceil: boolean) {
 const MM_CSS = `
 @keyframes mm-hop { 0% { transform: scale(1.12, 0.86); } 55% { transform: scale(0.94, 1.08); } 100% { transform: none; } }
 .mm-hop { animation: mm-hop 140ms ease-out; }
+@keyframes mm-bump { 0%, 100% { transform: none; } 35% { transform: translate(var(--bx), var(--by)); } 65% { transform: translate(calc(var(--bx) * -0.3), calc(var(--by) * -0.3)); } }
+.mm-bump { animation: mm-bump 200ms ease-out; }
 @keyframes mm-burst { 0% { transform: scale(0.2); opacity: 1; } 70% { opacity: 1; } 100% { transform: scale(1.5); opacity: 0; } }
 .mm-burst { animation: mm-burst 900ms cubic-bezier(.2,.7,.3,1) forwards; }
 @keyframes mm-wave { 0%, 100% { transform: skewY(0) scaleX(1); } 50% { transform: skewY(-12deg) scaleX(0.85); } }
 .mm-wave { animation: mm-wave 450ms ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) { .mm-hop, .mm-burst, .mm-wave { animation: none; } .mm-burst { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .mm-hop, .mm-bump, .mm-burst, .mm-wave { animation: none; } .mm-burst { opacity: 0; } }
 `;
 
 function ExitFlag({ x, y, cell, waving }: { x: number; y: number; cell: number; waving?: boolean }) {
