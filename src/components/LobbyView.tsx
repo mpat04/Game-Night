@@ -194,8 +194,9 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
             {me?.ready ? "✓ Ready!" : "Ready up"}
             <kbd className="hidden rounded-md border-2 border-ink/30 px-1.5 font-sans text-xs text-ink-soft sm:inline">R</kbd>
           </button>
-          {isHost ? (
-            <button className="btn btn-primary flex-1 sm:ml-auto sm:flex-none" onClick={() => setShowGames(true)}>
+          {actingHost ? (
+            // The host closed their tab: whoever takes over needn't wait out the grace period.
+            <button className="btn btn-primary flex-1 sm:ml-auto sm:flex-none" onClick={asHost(() => setShowGames(true))}>
               Choose a game
             </button>
           ) : (
@@ -203,7 +204,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
               {browsingName ? (
                 <><b className="text-ink">{host?.nickname ?? "The host"}</b> is setting up <b className="text-ink">{browsingName}</b>…</>
               ) : (
-                <>Waiting for <b className="text-ink">{host?.nickname ?? "the host"}</b> to pick a game…</>
+                <>Waiting for <b className="text-ink">{(host ?? nextHost)?.nickname ?? "the host"}</b> to pick a game…</>
               )}
             </p>
           )}
