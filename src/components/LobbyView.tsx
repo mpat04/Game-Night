@@ -35,7 +35,13 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const game = useGameSession(code, lobby);
   const myId = lobby.myId ?? "";
   const inGame = !!game.session;
-  const browsingName = game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
+  // Only the host who is here now can be "setting up" a game: a host who left with the
+  // picker open shouldn't leave "<new host> is setting up …" behind.
+  const browsingName = !host || game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
+  const setBrowsing = game.setBrowsing;
+  useEffect(() => {
+    setBrowsing(null);
+  }, [hostId, setBrowsing]);
   const toggleReady = actions.toggleReady;
 
   // The host is gone (closed the tab, say): whoever takes over can act right away
@@ -55,10 +61,12 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? "The host"} left. ${nextHost.nickname} picks what's next.`
     : !actingHost && host ? `Waiting for ${host.nickname}…` : null;
 
-  // Coming from the (long) setup form on a phone, or out of a game: start at the top.
+  // Coming from the (long) setup form on a phone, out of a game, or into a different
+  // game (Change game / Rematch): start at the top, not where the last board left off.
+  const sessionId = game.session?.id ?? null;
   useEffect(() => {
     window.scrollTo({ top: 0 });
-  }, [inGame]);
+  }, [inGame, sessionId]);
 
   // A match starting uses up everyone's "ready", so the lobby is fresh afterwards.
   const setReady = actions.setReady;
@@ -117,6 +125,13 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
           onChangeGame={asHost(() => setShowGames(true))} onLeave={actions.leave} />
         {picker}
         {toastLayer}
+        {!isHost && host && game.browsing && (
+          <div className="toast-in pointer-events-none fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-3" aria-live="polite">
+            <span className="rounded-full border-[3px] border-ink bg-butter px-4 py-1 text-center font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
+              <span className="waiting-dots">{host.nickname} is {browsingName ? `setting up ${browsingName}` : "picking the next game"}</span>
+            </span>
+          </div>
+        )}
       </>
     );
   }
