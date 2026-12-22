@@ -49,7 +49,8 @@ export function GameStage({ api, players, myId, isHost, hostNote, onChangeGame, 
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <h1 className="min-w-0 truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{game.name}</h1>
           <span className="flex shrink-0 gap-1.5">
-            <span key={session.round} className="pop-in rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold">
+            {/* "One game" says little, so on narrow phones it gives its row back to the board. */}
+            <span key={session.round} className={`pop-in rounded-full border-2 border-ink bg-paper px-2 text-xs font-extrabold ${session.bestOf === 1 ? "hidden min-[400px]:inline" : ""}`}>
               {session.bestOf === 1 ? "One game" : `Round ${session.round} · best of ${session.bestOf}`}
             </span>
             {mySeat === null && <span className="rounded-full border-2 border-ink bg-sky-soft px-2 text-xs font-extrabold">Watching</span>}
