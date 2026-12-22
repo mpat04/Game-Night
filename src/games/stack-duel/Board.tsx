@@ -43,6 +43,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     if (newBest && finalHeight !== null) try { localStorage.setItem(bestKey, String(finalHeight)); } catch { /* ignore */ }
   }, [newBest, finalHeight, bestKey]);
 
+  const [touchOnly] = useState(() => typeof window !== "undefined" && !!window.matchMedia?.("(hover: none) and (pointer: coarse)").matches);
   const [reduceMotion] = useState(() => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
   const boxRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ w: 360, h: 460 });
@@ -108,7 +109,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
   useEffect(() => {
     if (!live) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.code !== "Space" && e.key !== " ") return;
+      if (e.code !== "Space" && e.key !== " " && e.key !== "Enter" && e.key !== "ArrowDown") return;
       const t = e.target as HTMLElement | null;
       if (t && t.closest("button, input, textarea, select, [contenteditable=true]")) return;
       e.preventDefault();
@@ -249,7 +250,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     : toppled
     ? `${seats[toppled.by].nickname} ${toppled.miss ? "missed the tower!" : "toppled the tower!"}`
     : state.turn >= MAX_BLOCKS ? "Sky high!"
-      : myTurn ? "Tap anywhere to drop (or press Space)"
+      : myTurn ? touchOnly ? "Tap anywhere to drop!" : "Click or press Space to drop"
         : activeGone ? `${seats[active].nickname} left · skipping their turn…`
         : !dropperHere ? `${seats[active].nickname} left · ${secs !== null ? "their block drops when time runs out" : "waiting for them to come back"}`
         : mySeat === null ? `${seats[active].nickname} is aiming…`

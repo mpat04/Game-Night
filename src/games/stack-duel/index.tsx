@@ -32,7 +32,7 @@ export const stackDuel: GameDefinition<State, Move, Seats> = {
   tagline: "Take turns stacking. Don't be the one who topples it. Or climb solo.",
   howTo: [
     "A crane swings the next block over the shared tower.",
-    "On your turn, tap (or press Space) to drop it.",
+    "On your turn, tap (or press Space, Enter or ↓) to drop it.",
     "Every block's load must balance on the block below it.",
     "Turns go around the table. Miss the top or tip the tower and you lose.",
     "With 3 or more players, whoever placed the last safe block wins.",
