@@ -143,7 +143,8 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     if (phase === "lobby" && connected && myId) send({ kind: "sync-req", from: myId });
   }, [phase, connected, myId, send]);
 
-  const active = session && session.status === "playing" ? session : null;
+  // A match of a game this build no longer has (say, Go Fish) counts as no match, so nobody is stuck on a blank page.
+  const active = session && session.status === "playing" && getGame(session.gameId) ? session : null;
   const amPlaying = !!active && !!myId && active.seats.some((s) => s.playerId === myId);
 
   // Players re-announce the match now and then, in case a message got lost.
