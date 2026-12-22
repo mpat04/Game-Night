@@ -35,6 +35,8 @@ export function GameStage({ api, players, myId, isHost, hostNote, onChangeGame, 
   const onlineIds = seats.filter((s) => online(s.playerId)).map((s) => s.playerId);
   const others = seats.filter((s) => s.playerId !== myId);
   const dropped = mySeat === null ? [] : others.filter((s) => !online(s.playerId) && !game.isOut?.(state, s.playerId));
+  // Watchers: every seated player left (e.g. a solo game against the computer), so nothing can move any more.
+  const abandoned = mySeat === null && seats.length > 0 && seats.every((s) => !online(s.playerId));
   const duel = seats.length === 2 && table.length === 2;
   const dropNote = game.dropNote ?? (duel ? "Waiting for them to come back…" : "The game goes on without them.");
   const presentIds = players.map((p) => p.playerId);
@@ -91,6 +93,17 @@ export function GameStage({ api, players, myId, isHost, hostNote, onChangeGame, 
           ) : (
             <span className="text-sm text-ink-soft">The host can end the game from their menu.</span>
           ))}
+        </div>
+      )}
+
+      {abandoned && !outcome && (
+        <div className="toast-in flex flex-wrap items-center justify-center gap-x-3 gap-y-2 rounded-xl border-[3px] border-ink bg-butter px-3 py-2 text-center font-display font-semibold">
+          <span>{names(seats)} left, so this game can&apos;t go on.</span>
+          {isHost ? (
+            <button className="btn btn-secondary btn-small" onClick={actions.end}>Back to lobby</button>
+          ) : (
+            <span className="text-sm text-ink-soft">The host can end it from their menu.</span>
+          )}
         </div>
       )}
 
@@ -297,7 +310,7 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-lg font-semibold leading-tight">{seat.nickname}</div>
         <div className="text-xs font-extrabold text-ink-soft">
-          {turn ? (isMe ? "Your turn!" : "Their turn") : isMe ? "You" : online ? " " : "Offline"}
+          {!online ? "Offline" : turn ? (isMe ? "Your turn!" : "Their turn") : isMe ? "You" : " "}
         </div>
       </div>
       {showWins && <div className="font-display text-3xl font-bold">{wins}</div>}
