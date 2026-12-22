@@ -324,7 +324,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       groups.push({
         choices: [
           { key: "pay", tone: "primary", run: pay, label: !fee ? (ask.trick === "swap" ? "Swap" : "Let it happen") : need > 0 ? (giving.length ? `Pay ${state.coins[me] ? `${state.coins[me]} coin${state.coins[me] === 1 ? "" : "s"} + ` : ""}${giving.length} stall${giving.length === 1 ? "" : "s"}` : covered ? `Pay ${state.coins[me]}` : `Pick ${need} more`) : <>Pay {asked.due} <Coin size={18} /></> },
-          ...(owl !== undefined ? [{ key: "owl", tone: "mint" as const, label: "Send a Night Owl!", run: useOwl }] : []),
+          ...(owl !== undefined ? [{ key: "owl", tone: "mint" as const, label: <><TrickIcon trick="owl" size={22} />Night Owl!</>, run: useOwl }] : []),
         ],
       });
     }
@@ -496,11 +496,12 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
 
       </div>
 
-      <div className="card sticky bottom-0 z-20 flex flex-col gap-2 rounded-b-none px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3" style={asked ? { background: "#ffe3e0" } : undefined}>
+      {/* Stays in reach at the bottom. On a phone held sideways there is no room for that, so it goes on top and scrolls along. */}
+      <div className="card sticky bottom-0 z-20 flex flex-col gap-2 rounded-b-none [@media(max-height:500px)]:static [@media(max-height:500px)]:-order-1 [@media(max-height:500px)]:rounded-b-[var(--radius-chunk)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3" style={asked ? { background: "#ffe3e0" } : undefined}>
         {asked && ask && state.rules.reply > 0 && asked.owl === null && (
           <div className="h-1.5 overflow-hidden rounded-full bg-line" aria-hidden><div key={ask.n} className="ss-clock h-full bg-berry" style={{ animationDuration: `${state.rules.reply}s` }} /></div>
         )}
-        <div className="flex max-h-[42dvh] flex-col gap-1.5 overflow-y-auto px-1">
+        <div className="flex max-h-[48dvh] bg-inherit [@media(max-height:500px)]:max-h-none flex-col gap-1.5 overflow-y-auto px-1">
           <div className="flex items-center gap-2">
             <p className="min-w-0 flex-1 font-display text-base font-semibold leading-tight sm:text-lg" aria-live="polite">{title}</p>
             {myTurn && !asked && state.toTake === 0 && (
@@ -511,8 +512,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           </div>
           {text && <p className="text-sm font-semibold leading-snug text-ink-soft">{text}</p>}
           {groups.map((g, i) => g.choices.length > 0 && (
-            <div key={i} className="flex flex-wrap items-center gap-1.5 pb-1">
-              {g.label && <span className="w-full text-xs font-extrabold text-ink-soft sm:w-auto">{g.label}</span>}
+            <div key={i} className={`flex flex-wrap items-center gap-1.5 pb-1 ${i > 0 && i === groups.length - 1 ? "sticky bottom-0 bg-inherit pt-1" : ""}`}>
+              {g.label && <span className="min-w-9 text-xs font-extrabold text-ink-soft">{g.label}</span>}
               {g.choices.map((c) => (
                 <button key={c.key} type="button" data-choice={c.key} disabled={c.key === "pay" && !covered} onClick={c.run}
                   className={`btn btn-small min-h-11 gap-1.5 ${c.tone === "primary" ? "btn-primary" : c.tone === "mint" ? "btn-mint" : "btn-secondary"}`}>{c.label}</button>
