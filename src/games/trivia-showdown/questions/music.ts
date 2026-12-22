@@ -20,7 +20,7 @@ export const music: Bank = {
     ["Which instrument do you play with a bow?", "Violin", "Clarinet", "Trombone", "Harp"],
     ["Who released the 2008 hit \"Poker Face\"?", "Lady Gaga", "Kesha", "Madonna", "Britney Spears"],
     ["Which deaf composer wrote the \"Ode to Joy\" symphony?", "Beethoven", "Mozart", "Bach", "Chopin"],
-    ["Whose first big hit, in 2010, was \"Baby\"?", "Justin Bieber", "Shawn Mendes", "Drake", "Harry Styles"],
+    ["Who had a breakout 2010 hit with \"Baby\"?", "Justin Bieber", "Shawn Mendes", "Drake", "Harry Styles"],
     ["Who recorded the album Thriller?", "Michael Jackson", "Stevie Wonder", "Prince", "Lionel Richie"],
   ],
   medium: [
@@ -46,7 +46,7 @@ export const music: Bank = {
     ["What nationality was composer Frédéric Chopin by birth?", "Polish", "Austrian", "Russian", "German"],
   ],
   hard: [
-    ["Who wrote the original version of \"I Will Always Love You\"?", "Dolly Parton", "Whitney Houston", "Loretta Lynn", "Carole King"],
+    ["Who composed the Brandenburg Concertos?", "Johann Sebastian Bach", "George Frideric Handel", "Georg Philipp Telemann", "Antonio Vivaldi"],
     ["What was the first music video played on MTV?", "Video Killed the Radio Star", "Take On Me", "Thriller", "Money for Nothing"],
     ["Which composer wrote The Rite of Spring?", "Stravinsky", "Ravel", "Mahler", "Bartók"],
     ["How many movements does a typical classical symphony have?", "4", "2", "6", "8"],
