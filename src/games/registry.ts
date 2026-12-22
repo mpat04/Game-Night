@@ -10,13 +10,14 @@ import { snakeArena } from "./snake-arena";
 import { spoons } from "./spoons";
 import { stallStreet } from "./stall-street";
 import { ticTacTwist } from "./tic-tac-twist";
+import { triviaShowdown } from "./trivia-showdown";
 import { wordGridRush } from "./word-grid-rush";
 
 // Each game keeps its own state and move types; the match layer treats them opaquely.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyGame = GameDefinition<any, any, any>;
 
-export const GAMES: AnyGame[] = [ticTacTwist, fleetHunt, mirrorMaze, stackDuel, cambio, crazyEights, spoons, stallStreet, wordGridRush, bombPass, snakeArena, imposter];
+export const GAMES: AnyGame[] = [ticTacTwist, fleetHunt, mirrorMaze, stackDuel, cambio, crazyEights, spoons, stallStreet, wordGridRush, bombPass, snakeArena, imposter, triviaShowdown];
 
 export function getGame(id: string): AnyGame | undefined {
   return GAMES.find((g) => g.id === id);

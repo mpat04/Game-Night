@@ -8,6 +8,8 @@ export type SettingDef = {
   label: string;
   help?: string;
   options: SettingOption[];
+  /** Several options can be on at once (at least one). The value is their values joined with commas. */
+  many?: boolean;
   default: SettingValue;
 };
 export type Settings = Record<string, SettingValue>;
