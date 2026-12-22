@@ -22,6 +22,8 @@ const storeKey = (code: string) => `gn-game:${code}`;
 const SYNC_EVERY_MS = 8_000;
 /** Don't ask for the full session more often than this (the next digest heals anything missed). */
 const REQ_GAP_MS = 1_500;
+/** How long to wait for an out-of-order message to turn up before fetching the full session. */
+const SETTLE_MS = 600;
 
 // Replaying moves is cheap, but cache per session object so renders don't redo it.
 const stateCache = new WeakMap<GameSession, unknown>();
@@ -59,6 +61,8 @@ export function useGameSession(code: string, lobby: LobbyLike) {
   const myIdRef = useRef(myId);
   const hostIdRef = useRef(lobby.lobby?.host_id ?? null);
   const browsingRef = useRef<string | null>(null);
+  /** Every match this tab has held, so stragglers from an old one aren't mistaken for a newer one. */
+  const seenIds = useRef(new Set<string>());
   const signalListeners = useRef(new Set<(from: string, data: unknown) => void>());
 
   useEffect(() => {
@@ -72,6 +76,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
 
   const commit = useCallback((next: GameSession) => {
     sessionRef.current = next;
+    seenIds.current.add(next.id);
     setSession(next);
     try { sessionStorage.setItem(storeKey(code), JSON.stringify(next)); } catch { /* storage full */ }
   }, [code]);
@@ -83,7 +88,13 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     if (saved) commit(saved);
   }, [code, commit]);
 
-  const tryApply = useCallback((cur: GameSession, env: MoveEnvelope): GameSession | null => {
+  /**
+   * `cur` plus `env`, or null if it doesn't belong. Our own moves must be legal now. Someone
+   * else's (with a `seq`) was legal on their device, which keeps it, so we keep it too even if a
+   * move that crossed it on the wire makes it a no-op here: replay skips it on every device alike,
+   * and the histories stay equal instead of needing a full-session fetch to agree again.
+   */
+  const tryApply = useCallback((cur: GameSession, env: MoveEnvelope, remote = false): GameSession | null => {
     if (cur.status !== "playing" || cur.moves.some((m) => m.id === env.id)) return null;
     const game = getGame(cur.gameId);
     if (!game) return null;
@@ -95,11 +106,11 @@ export function useGameSession(code: string, lobby: LobbyLike) {
       return { ...cur, moves: [...cur.moves.slice(0, at), env, ...cur.moves.slice(at)] };
     }
     const state = stateOf(cur);
-    if (game.outcome(state)) return null;
-    const next = game.apply(state, env.move, env.by);
-    if (next === null) return null;
+    const keep = remote && env.seq !== undefined;
+    const next = game.outcome(state) ? null : game.apply(state, env.move, env.by);
+    if (next === null && !keep) return null;
     const out = { ...cur, moves: [...cur.moves, env] };
-    stateCache.set(out, next);
+    stateCache.set(out, next ?? state);
     return out;
   }, []);
 
@@ -108,6 +119,13 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     const me = () => myIdRef.current ?? "";
     let jitter: ReturnType<typeof setTimeout> | null = null;
     let lastReq = 0;
+    let lastNudge = 0;
+    // Short waits before deciding we really missed something (see below).
+    const timers = new Set<ReturnType<typeof setTimeout>>();
+    const soon = (fn: () => void) => {
+      const t = setTimeout(() => { timers.delete(t); fn(); }, SETTLE_MS);
+      timers.add(t);
+    };
     // Ask one player (`to`) for the full session, at most once per REQ_GAP_MS.
     const request = (to: string) => {
       const now = Date.now();
@@ -127,6 +145,13 @@ export function useGameSession(code: string, lobby: LobbyLike) {
             const moves = mergeMoves(cur.moves, inc.moves);
             if (moves !== cur.moves) commit({ ...cur, moves });
             else if (isNewer(inc, cur)) commit(inc);
+            // We hold moves the sender lacks (say, made while our connection was down):
+            // say so now rather than at our next 8 s digest, so they ask for them.
+            const now = Date.now();
+            if (moves.length > inc.moves.length && msg.from !== me() && now - lastNudge >= REQ_GAP_MS) {
+              lastNudge = now;
+              send({ kind: "digest", from: me(), digest: digestOf(sessionRef.current!) });
+            }
           } else if (isNewer(inc, cur)) commit(inc);
           // Someone already sent the room what we were about to send: stay quiet.
           const after = sessionRef.current;
@@ -136,20 +161,56 @@ export function useGameSession(code: string, lobby: LobbyLike) {
           }
           break;
         }
-        case "digest":
+        case "digest": {
+          if (msg.from === me()) break;
           // A player's periodic summary. Only fetch the full session if theirs is ahead of ours.
-          if (msg.from !== me() && digestWants(msg.digest, cur ? digestOf(cur) : null)) request(msg.from);
+          const mine = cur ? digestOf(cur) : null;
+          // (After a beat: a move they've seen may still be on its way to us.)
+          if (digestWants(msg.digest, mine)) soon(() => {
+            const now = sessionRef.current;
+            if (digestWants(msg.digest, now ? digestOf(now) : null)) request(msg.from);
+          });
+          // They're still on a match the host has since moved past (say they missed "End, back to
+          // lobby", after which nobody sends digests any more): the host tells them, and they ask.
+          else if (mine && mine.stamp > msg.digest.stamp && hostIdRef.current === me()) {
+            const now = Date.now();
+            if (now - lastNudge >= REQ_GAP_MS) {
+              lastNudge = now;
+              send({ kind: "digest", from: me(), digest: mine });
+            }
+          }
           break;
+        }
         case "move": {
           if (!cur || cur.id !== msg.sessionId || cur.round !== msg.round) {
-            request(msg.from);
+            // A straggler from a round or match we've already moved past: nothing to fetch.
+            if (cur && cur.id === msg.sessionId && msg.round < cur.round) break;
+            if (cur && cur.id !== msg.sessionId && seenIds.current.has(msg.sessionId)) break;
+            // Usually the host's new session is just a moment behind this move: give it
+            // a beat to land before asking for the whole thing.
+            soon(() => {
+              const now = sessionRef.current;
+              if (now && now.id === msg.sessionId && now.round === msg.round) {
+                const next = tryApply(now, msg.env, true);
+                if (next) commit(next);
+              } else if (!now || now.id !== msg.sessionId || now.round < msg.round) request(msg.from);
+            });
             break;
           }
-          const next = tryApply(cur, msg.env);
+          const next = tryApply(cur, msg.env, true);
           if (next) commit(next);
           // Missed a move in between? Ask the mover, who has the full history.
           const gap = msg.env.seq !== undefined ? msg.env.seq > nextSeq(cur.moves) : msg.count > cur.moves.length + 1;
-          if (gap) request(msg.from);
+          // Moves from different players can arrive out of order: give the missing one a
+          // beat to show up before fetching the whole session.
+          if (gap) soon(() => {
+            const now = sessionRef.current;
+            if (!now || now.id !== msg.sessionId || now.round !== msg.round) return;
+            const still = msg.env.seq !== undefined
+              ? msg.env.seq > nextSeq(now.moves.filter((m) => m.id !== msg.env.id))
+              : msg.count > now.moves.length;
+            if (still) request(msg.from);
+          });
           break;
         }
         case "sync-req": {
@@ -183,6 +244,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     return () => {
       unsub();
       if (jitter) clearTimeout(jitter);
+      for (const t of timers) clearTimeout(t);
     };
   }, [subscribeGame, commit, send, tryApply]);
 
