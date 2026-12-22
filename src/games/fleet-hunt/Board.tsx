@@ -4,9 +4,10 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as R
 import { useCountdown } from "../useCountdown";
 import type { BoardProps } from "../types";
 import { getColor, lighten } from "@/lib/colors";
+import { isBot, tableSeats } from "../shared/cards/seats";
 import { Burst, INK, ShipArt, Splash, WATER, WATER_ALT } from "./art";
 import {
-  answerFire, COLS, coord, randomLayout, shipCells, shipFits, shipName, sonarCount, validLayout,
+  answerFire, botLayout, botShot, COLS, coord, randomLayout, shipCells, shipFits, shipName, sonarCount, validLayout,
   type Cell, type Move, type Pending, type Ping, type Seat, type Ship, type Shot, type State, type Waters,
 } from "./logic";
 
@@ -383,8 +384,12 @@ export function Board(props: Props) {
   return <FleetHuntBoard key={props.roundKey} {...props} />;
 }
 
-function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, opponentOnline }: Props) {
+function FleetHuntBoard({ state, settings, seats: humanSeats, mySeat, seed, sendMove, sendSignal, onSignal, roundKey, outcome, opponentOnline }: Props) {
   const { size, fleet, waters, pending, last } = state;
+  // Solo games put the computer in the second seat; it isn't in the lobby, so draw its seat here.
+  const seats = tableSeats(state.players, humanSeats);
+  const botSeat: Seat | null = isBot(state.players[1]) ? 1 : isBot(state.players[0]) ? 0 : null;
+  const [botShips] = useState(() => (botSeat === null ? null : botLayout(state, seed)));
   const storeKey = `fleet-hunt:${roundKey}`;
   const [{ ships, lost }, setLayout] = useState<{ ships: Ship[] | null; lost: boolean }>(() => {
     if (mySeat === null) return { ships: null, lost: false };
@@ -411,6 +416,26 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
     return () => clearTimeout(t);
   }, [pending, mySeat, ships, lost, outcome, waters, sendMove]);
 
+  // Solo: this device plays the computer. It answers your shots from its own fleet and fires back.
+  useEffect(() => {
+    if (botSeat === null || !botShips || mySeat === null || outcome || state.phase !== "battle") return;
+    let move: Move | null = null;
+    let delay = 600;
+    if (pending && pending.by !== botSeat) {
+      move = pending.kind === "fire"
+        ? answerFire(botShips, waters[botSeat], pending.x, pending.y)
+        : { type: "sonarReport", count: sonarCount(botShips, pending.x, pending.y) };
+    } else if (!pending && state.turn === botSeat) {
+      const c = botShot(state, waters[botSeat === 0 ? 1 : 0], Math.random);
+      if (c) move = { type: "fire", x: c[0], y: c[1] };
+      delay = 800 + Math.random() * 700;
+    }
+    if (!move) return;
+    const m = move;
+    const t = setTimeout(() => sendMove({ type: "bot", move: m }), delay);
+    return () => clearTimeout(t);
+  }, [botSeat, botShips, mySeat, outcome, state, pending, waters, sendMove]);
+
   // After the game: show everyone the fleets that were still hidden.
   const [reveals, setReveals] = useState<[Ship[] | null, Ship[] | null]>([null, null]);
   useEffect(() => onSignal((from, data) => {
@@ -431,7 +456,7 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
 
   // Turn timer.
   const timerSecs = Number(settings.timer) || 0;
-  const timerKey = state.phase === "battle" && !pending && state.winner === null && timerSecs ? state.turnNo : null;
+  const timerKey = state.phase === "battle" && !pending && state.winner === null && timerSecs && state.turn !== botSeat ? state.turnNo : null;
   const left = useCountdown(timerKey, timerSecs);
   useEffect(() => {
     if (left !== 0 || timerKey === null || mySeat === null) return;
@@ -490,7 +515,7 @@ function FleetHuntBoard({ state, settings, seats, mySeat, sendMove, sendSignal, 
       ? { key: `fx${last.n}`, x: last.x, y: last.y, hit: last.hit, color: hex[last.by] }
       : null;
   const revealDraws = (s: Seat): ShipDraw[] => {
-    const r = outcome ? reveals[s] : null;
+    const r = outcome ? reveals[s] ?? (s === botSeat ? botShips : null) : null;
     if (!r) return [];
     const sunkKeys = new Set(waters[s].sunk.map((k) => shipCells(shipFromCells(k.cells)).join("|")));
     return r.filter((sh) => !sunkKeys.has(shipCells(sh).join("|"))).map((sh, i) => ({ key: `rev${i}`, ship: sh, color: hex[s], tone: "ghost" }));
