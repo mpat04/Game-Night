@@ -239,6 +239,9 @@ function Picture({ face }: { face: string }) {
   );
 }
 
+/** Just the picture on a card, for the event line. */
+export const CardIcon = ({ face, size }: { face: string; size: number }) => <span className="block shrink-0" style={{ width: size, height: size }}><Picture face={face} /></span>;
+
 /** What it says across the bottom of a card. */
 export const cardKind = (face: string) => {
   const d = CARDS[face];
