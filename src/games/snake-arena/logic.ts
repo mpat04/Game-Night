@@ -1,5 +1,4 @@
 import { makeRng } from "../rng";
-import { SPRITE_IDS } from "@/lib/sprites";
 import type { InitContext, Outcome, Seat, Seats, Settings } from "../types";
 
 // ---------------------------------------------------------------------------
@@ -37,7 +36,7 @@ export const botName = (id: string) => BOT_NAMES[Number(id.slice(4))] ?? "Bot";
 export function botSeatsOf(state: State, seats: Seat[]): Seat[] {
   const used = new Set(seats.map((s) => s.color));
   const free = BOT_COLOR_ORDER.filter((c) => !used.has(c));
-  return Array.from({ length: state.bots }, (_, k) => ({ playerId: botId(k), nickname: BOT_NAMES[k], color: free[k] ?? "cocoa", sprite: SPRITE_IDS[k % SPRITE_IDS.length] }));
+  return Array.from({ length: state.bots }, (_, k) => ({ playerId: botId(k), nickname: BOT_NAMES[k], color: free[k] ?? "cocoa", sprite: "robot" as const }));
 }
 
 /** Bots take colors no seated player is using, in this order. */
