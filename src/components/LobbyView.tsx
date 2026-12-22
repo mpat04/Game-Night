@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GamePicker } from "@/components/games/GamePicker";
 import { GameStage } from "@/components/games/GameStage";
 import { Sprite } from "@/components/Sprite";
@@ -38,6 +38,23 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const browsingName = game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
   const toggleReady = actions.toggleReady;
 
+  // The host is gone (closed the tab, say): whoever takes over can act right away
+  // instead of waiting out the grace period; everyone else sees who that is.
+  const nextHost = lobby.nextHost ? players.find((p) => p.playerId === lobby.nextHost) ?? null : null;
+  const actingHost = isHost || nextHost?.playerId === myId;
+  const takeHost = actions.takeHost;
+  const asHost = useCallback(<A extends unknown[]>(fn: (...a: A) => void) => (...a: A) => {
+    if (isHost) return fn(...a);
+    void takeHost().then((ok) => { if (ok) fn(...a); });
+  }, [isHost, takeHost]);
+  const stageApi = isHost ? game : {
+    ...game,
+    actions: { ...game.actions, nextRound: asHost(game.actions.nextRound), rematch: asHost(game.actions.rematch), end: asHost(game.actions.end) },
+  };
+  const hostNote = !actingHost && nextHost
+    ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? "The host"} left. ${nextHost.nickname} picks what's next.`
+    : !actingHost && host ? `Waiting for ${host.nickname}…` : null;
+
   // Coming from the (long) setup form on a phone, or out of a game: start at the top.
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -66,7 +83,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     <GamePicker
       players={players}
       myId={myId}
-      initialGame={game.session?.gameId}
+      current={game.session?.gameId}
       inGame={inGame}
       onBrowse={game.setBrowsing}
       onClose={() => setShowGames(false)}
@@ -78,7 +95,10 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   );
 
   const toastLayer = (
-    <div className={`pointer-events-none fixed inset-x-0 z-40 flex flex-col items-center gap-2 ${inGame ? "top-2 sm:top-4" : "bottom-28 sm:bottom-auto sm:top-5"}`} aria-live="polite">
+    <div className={`pointer-events-none fixed z-40 flex flex-col gap-2 ${
+      // Over the game picker: clear of its title (top-right on laptops, above the Start button on phones).
+      pickerOpen ? "inset-x-3 bottom-28 items-center sm:inset-x-auto sm:bottom-auto sm:right-4 sm:top-4 sm:items-end"
+        : inGame ? "inset-x-0 top-2 items-center sm:top-4" : "inset-x-0 bottom-28 items-center sm:bottom-auto sm:top-5"}`} aria-live="polite">
       {/* Mid-game, one at a time up top, so they don't sit over the board. */}
       {(inGame ? toasts.slice(-1) : toasts).map((t) => (
         <div key={t.id} className="toast-in flex items-center gap-2 rounded-full border-[3px] border-ink bg-paper py-1 pl-1 pr-4 font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
@@ -93,7 +113,8 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   if (inGame) {
     return (
       <>
-        <GameStage api={game} players={players} myId={myId} isHost={isHost} onChangeGame={() => setShowGames(true)} onLeave={actions.leave} />
+        <GameStage api={stageApi} players={players} myId={myId} isHost={actingHost} hostNote={hostNote}
+          onChangeGame={asHost(() => setShowGames(true))} onLeave={actions.leave} />
         {picker}
         {toastLayer}
       </>

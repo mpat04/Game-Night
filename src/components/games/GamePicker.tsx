@@ -38,17 +38,18 @@ function playersLabel(game: AnyGame) {
 const toSeat = (p: PlayerPresence): Seat => ({ playerId: p.playerId, nickname: p.nickname, color: p.color, sprite: p.sprite });
 
 /** Host-only: browse the catalog, then set up a game and pick who plays. */
-export function GamePicker({ players, myId, initialGame, inGame = false, onBrowse, onStart, onClose }: {
+export function GamePicker({ players, myId, current, inGame = false, onBrowse, onStart, onClose }: {
   players: PlayerPresence[];
   myId: string;
-  initialGame?: string | null;
+  /** The game being played right now, if any: marked in the list. */
+  current?: string | null;
   /** Opened over a running game: "back" returns to it, not to the lobby. */
   inGame?: boolean;
   onBrowse: (gameId: string | null) => void;
   onStart: (gameId: string, settings: Settings, bestOf: number, seats: Seat[]) => void;
   onClose: () => void;
 }) {
-  const [gameId, setGameId] = useState<string | null>(initialGame ?? null);
+  const [gameId, setGameId] = useState<string | null>(null);
   const game = gameId ? getGame(gameId) ?? null : null;
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -99,7 +100,8 @@ export function GamePicker({ players, myId, initialGame, inGame = false, onBrows
                   <span className="flex min-w-0 flex-col">
                     <span className="font-display text-2xl font-bold">{g.name}</span>
                     <span className="text-ink-soft">{g.tagline}</span>
-                    <span className="mt-1 flex gap-1.5 text-xs font-extrabold">
+                    <span className="mt-1 flex flex-wrap gap-1.5 text-xs font-extrabold">
+                      {g.id === current && <span className="rounded-full border-2 border-ink bg-butter px-2">Playing now</span>}
                       <span className="rounded-full border-2 border-ink bg-paper px-2">{playersLabel(g)}</span>
                       <span className="rounded-full border-2 border-ink bg-paper px-2">{g.minutes}</span>
                     </span>
