@@ -127,6 +127,12 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey, 
   );
 }
 
+/** Who gives the clue after the current one (null after the last turn). */
+function upNext(state: State): string | null {
+  const n = state.clues.length + 1;
+  return state.phase === "clues" && n < totalTurns(state) ? state.order[n % state.order.length] : null;
+}
+
 /** Seated players the current phase is waiting on. */
 function blockedBy(state: State): string[] {
   switch (state.phase) {
@@ -256,6 +262,7 @@ function CluePanel({ state, seats, myId, speaker, online, onClue }: {
   const seat = seatOf(seats, speaker);
   const mine = speaker === myId;
   const round = Math.floor(state.clues.length / state.order.length) + 1;
+  const nextUp = upNext(state);
   const [text, setText] = useState("");
   const [err, setErr] = useState<{ msg: string; n: number } | null>(null);
   const own = secretFor(state, myId).word ?? "";
@@ -299,12 +306,21 @@ function CluePanel({ state, seats, myId, speaker, online, onClue }: {
           </>
         )
       ) : (
-        <p className="flex items-center gap-2 font-display text-lg font-semibold">
-          {seat && <Sprite sprite={seat.sprite} color={seat.color} size={34} bounce />}
-          {online.includes(speaker)
-            ? <>{seat?.nickname ?? "Someone"} is {state.clueMode === "typed" ? "typing" : "saying"} a clue…</>
-            : <>{seat?.nickname ?? "Someone"} left. Skipping their turn…</>}
-        </p>
+        <>
+          <p className="flex items-center gap-2 font-display text-lg font-semibold">
+            {seat && <Sprite sprite={seat.sprite} color={seat.color} size={34} bounce />}
+            {online.includes(speaker)
+              ? <>{seat?.nickname ?? "Someone"} is {state.clueMode === "typed" ? "typing" : "saying"} a clue…</>
+              : <>{seat?.nickname ?? "Someone"} left. Skipping their turn…</>}
+          </p>
+          {nextUp === myId ? (
+            <p className="ip-in rounded-xl border-2 border-ink bg-butter px-3 py-1.5 text-center font-display font-semibold">
+              You&apos;re up next. Get a clue ready!
+            </p>
+          ) : nextUp && (
+            <p className="text-sm font-bold text-ink-soft">Up next: {nameOf(seats, nextUp, myId)}</p>
+          )}
+        </>
       )}
     </div>
   );
@@ -317,6 +333,7 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
   const voted = Object.keys(state.votes).length;
   const missing = state.players.filter((p) => !(p in state.votes));
   const choices = seats.filter((s) => s.playerId !== myId);
+  const typed = state.clueMode === "typed";
 
   // Laptop: press 1, 2, 3… to vote.
   useEffect(() => {
@@ -337,19 +354,29 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
         {playing ? (mine ? "Vote in. You can still change it." : "Who's the imposter? Talk it over, then vote.") : "Everyone is voting…"}
       </p>
       {playing && (
-        <div className="grid grid-cols-2 gap-2">
-          {choices.map((s, k) => (
-            <button key={s.playerId}
-              className={`btn btn-small justify-start ${mine === s.playerId ? "btn-primary" : "btn-secondary"}`}
-              style={mine === s.playerId ? undefined : { background: tint(s, 22) }}
-              aria-pressed={mine === s.playerId}
-              aria-keyshortcuts={k < 9 ? String(k + 1) : undefined}
-              onClick={() => onVote(s.playerId)}>
-              <Sprite sprite={s.sprite} color={s.color} size={26} />
-              <span className="truncate">{s.nickname}</span>
-              {k < 9 && <kbd className="ml-auto hidden rounded border-2 border-line bg-paper px-1 text-xs text-ink-soft [@media(pointer:fine)]:inline">{k + 1}</kbd>}
-            </button>
-          ))}
+        <div className={`grid gap-2 ${typed ? "grid-cols-1 sm:grid-cols-2" : "grid-cols-2"}`}>
+          {choices.map((s, k) => {
+            const said = typed ? state.clues.filter((c) => c.by === s.playerId && !c.skipped).map((c) => c.text) : [];
+            return (
+              <button key={s.playerId}
+                className={`btn btn-small justify-start text-left ${mine === s.playerId ? "btn-primary" : "btn-secondary"}`}
+                style={mine === s.playerId ? undefined : { background: tint(s, 22) }}
+                aria-pressed={mine === s.playerId}
+                aria-keyshortcuts={k < 9 ? String(k + 1) : undefined}
+                onClick={() => onVote(s.playerId)}>
+                <Sprite sprite={s.sprite} color={s.color} size={26} />
+                <span className="flex min-w-0 flex-col leading-tight">
+                  <span className="truncate">{s.nickname}</span>
+                  {typed && (
+                    <span className={`truncate text-sm font-semibold ${mine === s.playerId ? "text-white/85" : "text-ink-soft"}`}>
+                      {said.length ? said.map((t) => `“${t}”`).join(" · ") : "no clues"}
+                    </span>
+                  )}
+                </span>
+                {k < 9 && <kbd className="ml-auto hidden shrink-0 rounded border-2 border-line bg-paper px-1 text-xs text-ink-soft [@media(pointer:fine)]:inline">{k + 1}</kbd>}
+              </button>
+            );
+          })}
         </div>
       )}
       <p className="text-center text-sm font-bold text-ink-soft">
@@ -530,7 +557,7 @@ function Table({ state, seats, myId, online, hideTruth }: { state: State; seats:
         const status =
           state.phase === "reveal" ? (state.seen.includes(id) ? "Ready" : "Peeking…")
           : state.phase === "vote" ? (id in state.votes ? "Voted" : "Thinking…")
-          : state.phase === "clues" ? (id === speaker ? "Clue turn" : "")
+          : state.phase === "clues" ? (id === speaker ? "Clue turn" : id === upNext(state) ? "Up next" : "")
           : done && id === state.imposter ? "Imposter" : "";
         const hot = id === speaker || (done && id === state.imposter);
         return (
