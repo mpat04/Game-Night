@@ -5,11 +5,12 @@ import { Sprite } from "@/components/Sprite";
 import { getColor } from "@/lib/colors";
 import type { BoardProps, Seat } from "../types";
 import { isBot, tableSeats } from "../shared/cards/seats";
-import { EventLog, Tag, goneSeats, useAfter } from "../shared/cards/Table";
+import { Tag, goneSeats, useAfter } from "../shared/cards/Table";
 import { useHiddenHands } from "../shared/cards/useHiddenHands";
 import { CardMotion, useArrivals, useLater, useNarrow } from "../shared/cards/motion";
-import { Back, BigCard, Coin, Lantern, NightIcon, StallTile, TradeIcon } from "./art";
+import { Back, BigCard, CardIcon, Coin, Lantern, NightIcon, StallTile, TradeIcon, TrickIcon } from "./art";
 import { botReply, botTurn } from "./bots";
+import { Rules } from "./Rules";
 import { CARDS, NIGHTS, TRADES, TRICKS, type CardDef, type Trade } from "./cards";
 import {
   aimOk, autoGive, bestTrade, buyPrice, cardOf, deckFaces, feeOf, HAND_LIMIT, isLit, lanternsOf, laneOfStall, litStalls, live, looseStalls, nightOf, sellPrice, stallsOf, toReveal, tradesFor, valueOf,
@@ -20,14 +21,17 @@ type Props = BoardProps<State, Move, Seat[]>;
 
 const CSS = `
 @keyframes ss-glow { 0%,100% { box-shadow: 0 0 0 2px #ffc93c, 0 0 10px 2px #ffc93c99 } 50% { box-shadow: 0 0 0 2px #ffc93c, 0 0 18px 5px #ffc93ccc } }
-.ss-lit { animation: ss-glow 2.6s ease-in-out infinite; background: #fff3c4; }
+@keyframes ss-pop { 0% { transform: scale(1) } 35% { transform: scale(1.18) rotate(-2deg) } 65% { transform: scale(.97) rotate(1deg) } 100% { transform: none } }
+@keyframes ss-float { 0% { transform: translateY(4px) scale(.7); opacity: 0 } 20% { transform: translateY(-6px) scale(1.15); opacity: 1 } 70% { opacity: 1 } 100% { transform: translateY(-26px); opacity: 0 } }
+.ss-float { animation: ss-float 1.6s ease-out both; }
+.ss-lit { animation: ss-pop .6s ease-out, ss-glow 2.6s ease-in-out .6s infinite; background: #fff3c4; }
 @keyframes ss-pick { 0%,100% { transform: none } 50% { transform: translateY(-3px) } }
 .ss-pick { animation: ss-pick .8s ease-in-out infinite; outline: 3px solid #f25f7a; outline-offset: 1px; border-radius: 8px; cursor: pointer; }
 @keyframes ss-clock { from { transform: scaleX(1) } to { transform: scaleX(0) } }
 .ss-clock { transform-origin: left; animation: ss-clock linear both; }
 @keyframes ss-night { from { opacity: 0; transform: translateY(18px) scale(.7) } to { opacity: 1; transform: none } }
 .ss-night { animation: ss-night .6s cubic-bezier(.2,.9,.3,1.2) both; }
-@media (prefers-reduced-motion: reduce) { .ss-lit, .ss-pick, .ss-night { animation: none } }
+@media (prefers-reduced-motion: reduce) { .ss-lit, .ss-pick, .ss-night { animation: none } .ss-float { display: none } }
 `;
 
 export function Board(props: Props) {
@@ -101,6 +105,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const picked = raw.key === pickKey ? raw : none;
   const setPicked = (p: Partial<typeof raw>) => setRaw({ ...none, ...p });
   const clear = () => setRaw(none);
+  const [rules, setRules] = useState(false);
   const [peek, setPeek] = useState<number | null>(null);
 
   const order = { stall: 0, cart: 1, trick: 2 };
@@ -343,12 +348,12 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     else if (pending) title = `${name(pending.seat)} ${pending.seat === me ? "are" : "is"} playing a card…`;
     else if (!myTurn) { title = `${name(state.turn)}'s turn`; text = state.toTake > 0 ? "Taking cards." : !state.actions ? "Finishing up." : `${state.actions} action${state.actions === 1 ? "" : "s"} left.`; }
     else if (state.toTake > 0) {
-      title = `Your turn: take ${state.toTake} card${state.toTake === 1 ? "" : "s"}`;
+      title = `${state.night === 1 && state.turn === state.starter && state.actions === 2 ? "You go first" : "Your turn"}: take ${state.toTake} card${state.toTake === 1 ? "" : "s"}`;
       text = state.draw.length || state.discard.length ? "Tap one in the window, or draw from the deck." : "The deck is empty. Take from the window.";
       if (state.draw.length || state.discard.length) groups = [{ choices: [{ key: "draw", tone: "primary", label: `Draw ${state.toTake} from the deck`, run: takeDeck }] }];
     } else {
       title = state.actions > 0 ? "Tap a card to play it" : "No actions left";
-      text = state.actions > 0 ? (state.window.some(canBuy) ? "Or buy one from the window with your coins." : "") : mustToss ? `Your hand holds ${HAND_LIMIT}: toss ${mustToss}.` : "You can still move your carts.";
+      text = state.actions > 0 ? (!state.lanes[me].length ? "Open stalls of one trade to fill a lane. Full lanes light up." : state.window.some(canBuy) ? "Or buy one from the window with your coins." : "") : mustToss ? `Your hand holds ${HAND_LIMIT}: toss ${mustToss}.` : "You can still move your carts.";
       groups = [{ choices: [{ key: "end", tone: state.actions > 0 ? undefined : "primary", label: "End turn", run: endTurn }] }];
     }
   }
@@ -361,8 +366,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
 
   // ---- laptop keys: 1–9 pick a card, Enter does the first thing, S sells, D draws, E ends ---
   const flat = groups.flatMap((g) => g.choices);
-  const keys = useRef({ flat, handIds, tapHand, clear, asked: !!asked });
-  useEffect(() => { keys.current = { flat, handIds, tapHand, clear, asked: !!asked }; });
+  const keys = useRef({ flat, handIds, tapHand, clear, asked: !!asked, sheet: false });
+  useEffect(() => { keys.current = { flat, handIds, tapHand, clear, asked: !!asked, sheet: rules || peek !== null }; });
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
@@ -370,6 +375,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       const k = keys.current;
       const run = (key: string) => k.flat.find((c) => c.key === key)?.run();
       const key = e.key.toLowerCase();
+      // With a sheet open, Esc closes it and nothing behind it reacts.
+      if (k.sheet) { if (key === "escape") { setRules(false); setPeek(null); } return; }
       if (/^[1-9]$/.test(key)) { const id = k.handIds[Number(key) - 1]; if (id !== undefined) k.tapHand(id); }
       else if (key === "enter" && !(e.target instanceof HTMLButtonElement)) (k.asked ? k.flat.find((c) => c.key === "pay") : k.flat.find((c) => c.tone === "primary"))?.run();
       else if (key === "s") run("sell");
@@ -381,6 +388,10 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     window.addEventListener("keydown", down);
     return () => window.removeEventListener("keydown", down);
   }, []);
+
+  // A little buzz on phones when the table is waiting for me.
+  const nudge = asked ? `ask${ask!.n}` : free && state.toTake > 0 ? `turn${state.night}` : null;
+  useEffect(() => { if (nudge && "vibrate" in navigator) navigator.vibrate?.(nudge.startsWith("ask") ? [40, 60, 40] : 40); }, [nudge]);
 
   // Bring the window into view when it's my turn to take cards.
   const sky = useRef<HTMLDivElement>(null);
@@ -403,7 +414,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const handRows = Array.from({ length: Math.ceil(handIds.length / rowSize) }, (_, k) => handIds.slice(k * rowSize, (k + 1) * rowSize));
   const status = (seat: number) => (
     <span className="ml-auto flex shrink-0 items-center gap-1.5 font-display text-sm font-bold tabular-nums">
-      <span className="flex items-center gap-0.5" title={`${state.coins[seat]} coins`}><Coin /><b key={state.coins[seat]} className="cm-bump">{state.coins[seat]}</b></span>
+      <span className="flex items-center gap-0.5" title={`${state.coins[seat]} coins`}><Coin /><Purse coins={state.coins[seat]} /></span>
       <span className="flex items-center gap-0.5" title={`${lanternsOf(state, seat)} of ${state.rules.goal} lanterns`}><Lantern lit={lanternsOf(state, seat) > 0} size={14} />{lanternsOf(state, seat)}/{state.rules.goal}</span>
     </span>
   );
@@ -441,7 +452,13 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
               );
             })}
           </div>
-        <div className="self-end rounded-xl bg-paper/90 px-2 py-1 text-ink"><EventLog lines={state.log.slice(-2).map((e) => ({ n: e.n, text: describe(e, name, state) }))} />{!state.log.length && <p className="text-center text-sm font-semibold text-ink-soft">The market opens.</p>}</div>
+        <div className="self-end rounded-xl bg-paper/90 px-2 py-1 text-ink">{state.log.length > 0 ? (
+            <ol className="flex flex-col-reverse gap-0.5 text-sm font-semibold leading-tight text-ink-soft" aria-label="What just happened">
+              {state.log.slice(-2).map((e, i, a) => (
+                <li key={e.n} className={`flex min-h-6 items-center justify-center gap-1.5 text-center ${i === a.length - 1 ? "toast-in text-ink" : ""}`}><EventIcon e={e} s={state} />{describe(e, name, state)}</li>
+              ))}
+            </ol>
+          ) : <p className="text-center text-sm font-semibold text-ink-soft">The market opens.</p>}</div>
         </div>
       </div>
 
@@ -449,7 +466,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {/* My own street sits right under the window, so the tray never hides it behind a crowd. */}
       {me !== null && (
         <div className={`card flex flex-col gap-2 p-3 ${amOut ? "opacity-60" : ""}`}>
-          <div className="flex items-center gap-2 font-display font-semibold">Your street {status(me)}</div>
+          <div className="flex items-center gap-2 font-display font-semibold">Your street <HowTo onClick={() => setRules(true)} /> {status(me)}</div>
           {lanesOf(me, narrow ? 40 : 48)}
         </div>
       )}
@@ -529,9 +546,37 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
         )}
       </div>
 
+      {rules && <Rules state={state} onClose={() => setRules(false)} />}
       {peek !== null && <Peek state={state} seat={peek} title={`${plain(peek)}'s street`} onClose={() => setPeek(null)} />}
     </div>
   );
+}
+
+/** Coins, with what just changed floating up from them. */
+function Purse({ coins }: { coins: number }) {
+  const [seen, setSeen] = useState({ coins, change: 0, k: 0 });
+  if (seen.coins !== coins) setSeen({ coins, change: coins - seen.coins, k: seen.k + 1 });
+  return (
+    <span className="relative">
+      <b key={`c${coins}`} className="cm-bump">{coins}</b>
+      {seen.change !== 0 && <span key={`d${seen.k}`} aria-hidden className={`ss-float pointer-events-none absolute -top-3 right-0 z-10 rounded-full border-2 border-ink px-1 text-xs ${seen.change > 0 ? "bg-mintbg" : "bg-berry text-white"}`}>{seen.change > 0 ? "+" : "−"}{Math.abs(seen.change)}</span>}
+    </span>
+  );
+}
+
+const HowTo = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" onClick={onClick} className="min-h-9 rounded-full border-2 border-ink bg-butter px-2.5 text-xs font-extrabold active:translate-y-0.5">How to play</button>
+);
+
+/** The picture that goes with something that happened. */
+function EventIcon({ e, s }: { e: Ev & { n: number }; s: State }) {
+  if (e.k === "trick") return <span className="block h-6 w-6 shrink-0"><TrickIcon trick={e.trick} /></span>;
+  if (e.k === "owl") return <span className="block h-6 w-6 shrink-0"><TrickIcon trick="owl" /></span>;
+  if (e.k === "night") return <NightIcon night={e.night} size={22} />;
+  if (e.k === "lit") return <Lantern size={17} />;
+  if ((e.k === "paid" && e.coins > 0) || e.k === "sell") return <Coin size={18} />;
+  if ("id" in e && e.id !== undefined && s.faces[e.id]) return <CardIcon face={s.faces[e.id]} size={22} />;
+  return null;
 }
 
 const MiniBack = () => <span className="block aspect-[5/7] w-full rounded-[2px] border-[1.5px] border-ink bg-[#6a5a94]" />;
@@ -583,11 +628,6 @@ function LaneList({ state, seat, size, stallTargets, laneTargets, onCart, cart }
 
 /** A closer look at someone's street, with names and fees spelled out. */
 function Peek({ state, seat, title, onClose }: { state: State; seat: number; title: string; onClose: () => void }) {
-  useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", esc);
-    return () => window.removeEventListener("keydown", esc);
-  }, [onClose]);
   return (
     <div className="result-backdrop fixed inset-0 z-30 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-label={title} onClick={onClose}>
       <div className="card pop-in max-h-[80dvh] w-full max-w-md overflow-y-auto p-4" onClick={(e) => e.stopPropagation()}>

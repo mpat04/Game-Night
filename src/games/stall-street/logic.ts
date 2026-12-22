@@ -156,12 +156,14 @@ function freshTable(players: string[], rules: Rules, out: boolean[], first: numb
     hands,
     grants: Object.fromEntries(players.map((id, p) => [id, [...hands[p]]])),
     lanes: out.map(() => [] as Lane[]),
-    coins: out.map((o) => (o ? 0 : 2)),
+    // Going first is a real edge (65% wins between two bots), so that turn is an action
+    // short (and a card short, up to four players), and everyone after gets a coin more than the player before.
+    coins: out.map((o, p) => (o ? 0 : 4 + out.filter((x, q) => !x && (q - first + out.length) % out.length < (p - first + out.length) % out.length).length)),
     phase: "setup" as const,
     turn: first,
     starter: first,
-    toTake: 2,
-    actions: 3,
+    toTake: out.filter((o) => !o).length > 4 ? 2 : 1,
+    actions: 2,
     night: 1,
     pending: null,
     ask: null,
