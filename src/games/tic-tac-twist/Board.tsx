@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import type { BoardProps } from "../types";
 import { useCountdown } from "../useCountdown";
 import { darken, getColor } from "@/lib/colors";
-import { boardCounts, playableBoards, type Move, type SeatIdx, type State } from "./logic";
+import { isBot, tableSeats } from "../shared/cards/seats";
+import { boardCounts, botPick, playableBoards, type BotLevel, type Move, type SeatIdx, type State } from "./logic";
 
 const INK = "#3d2c3e";
 
@@ -46,7 +47,9 @@ const STYLE = `
 @media (prefers-reduced-motion: reduce) { .ttt-glow, .ttt-pop, .ttt-stamp, .ttt-draw, .ttt-claim, .ttt-sweep { animation: none; } }
 `;
 
-export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, roundKey, outcome }: BoardProps<State, Move>) {
+export function TicTacTwistBoard({ state, settings, seats: humanSeats, mySeat, sendMove, roundKey, outcome }: BoardProps<State, Move>) {
+  // Solo games put the computer in the second seat; it isn't in the lobby, so draw its seat here.
+  const seats = tableSeats(state.players, humanSeats);
   const hex = seats.map((s) => getColor(s.color).hex) as [string, string];
   const kind = (p: SeatIdx): "x" | "o" => (p === state.xSeat ? "x" : "o");
   const over = !!state.result || !!outcome;
@@ -56,12 +59,24 @@ export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, rou
   const anywhere = playable.size > 1;
   const [hover, setHover] = useState<number | null>(null);
 
+  // ---- computer opponent (solo) ----------------------------------------------
+  const botTurn = !over && isBot(state.players[active]);
+  useEffect(() => {
+    if (!botTurn || mySeat === null) return;
+    const level: BotLevel = settings.bot === "sharp" ? "sharp" : "easy";
+    const t = setTimeout(() => {
+      const pick = botPick(state, level, Math.random);
+      if (pick) sendMove({ t: "bot", turn: state.moveNo, ...pick });
+    }, 550 + Math.random() * 650);
+    return () => clearTimeout(t);
+  }, [botTurn, mySeat, state, settings.bot, sendMove]);
+
   // ---- turn timer ----------------------------------------------------------
   const timer = Number(settings.timer) || 0;
-  const left = useCountdown(over ? null : `${roundKey}:${state.moveNo}`, timer);
+  const left = useCountdown(over || botTurn ? null : `${roundKey}:${state.moveNo}`, timer);
   const sentFor = useRef<string | null>(null);
   useEffect(() => {
-    if (left !== 0 || over || mySeat === null) return;
+    if (left !== 0 || over || botTurn || mySeat === null) return;
     const key = `${roundKey}:${state.moveNo}`;
     const fire = () => {
       if (sentFor.current === key) return;
@@ -72,7 +87,7 @@ export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, rou
     // Fallback in case the active player went offline.
     const t = setTimeout(fire, 5000);
     return () => clearTimeout(t);
-  }, [left, over, mySeat, active, roundKey, state.moveNo, sendMove]);
+  }, [left, over, botTurn, mySeat, active, roundKey, state.moveNo, sendMove]);
 
   const counts = boardCounts(state);
 
@@ -83,7 +98,7 @@ export function TicTacTwistBoard({ state, settings, seats, mySeat, sendMove, rou
   } else if (myTurn) {
     status = anywhere ? <><b>Your turn</b>: play in any open board</> : <><b>Your turn</b>: play in the glowing board</>;
   } else {
-    status = <><b>{seats[active].nickname}</b> {mySeat === null ? "to play" : "is thinking…"}{anywhere ? " (any board)" : ""}</>;
+    status = <><b>{seats[active].nickname}</b> {mySeat === null && !botTurn ? "to play" : "is thinking…"}{anywhere ? " (any board)" : ""}</>;
   }
   const autoNote = !over && state.last?.auto ? `Time ran out, so a random move was played for ${mySeat === state.last.by ? "you" : seats[state.last.by].nickname}.` : null;
 

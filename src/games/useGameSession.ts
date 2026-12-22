@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlayerPresence } from "@/lib/backend";
 import { getGame } from "./registry";
 import { randomSeed } from "./rng";
-import { champion, isNewer, tally, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
+import { champion, insertAt, isNewer, mergeMoves, nextSeq, tally, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
 import type { Outcome, Seat, Settings } from "./types";
 
 type LobbyLike = {
@@ -34,7 +34,12 @@ export function stateOf(session: GameSession): unknown {
     first: session.first,
     round: session.round,
   });
-  for (const env of session.moves) state = game.apply(state, env.move, env.by) ?? state;
+  for (const env of session.moves) {
+    // Moves that landed after the round was decided (possible once late moves are
+    // slotted into place) don't count, just like when they arrive live.
+    if (game.outcome(state)) break;
+    state = game.apply(state, env.move, env.by) ?? state;
+  }
   stateCache.set(session, state);
   return state;
 }
@@ -80,6 +85,13 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     if (cur.status !== "playing" || cur.moves.some((m) => m.id === env.id)) return null;
     const game = getGame(cur.gameId);
     if (!game) return null;
+    const at = insertAt(cur.moves, env);
+    if (at < cur.moves.length) {
+      // Someone moved at the same moment as a move we already have, and theirs
+      // comes first in the agreed order: slot it in and replay, so every device
+      // ends up with the same history instead of silently dropping one move.
+      return { ...cur, moves: [...cur.moves.slice(0, at), env, ...cur.moves.slice(at)] };
+    }
     const state = stateOf(cur);
     if (game.outcome(state)) return null;
     const next = game.apply(state, env.move, env.by);
@@ -98,9 +110,16 @@ export function useGameSession(code: string, lobby: LobbyLike) {
       const cur = sessionRef.current;
       switch (msg.kind) {
         case "session":
-        case "sync":
-          if (isNewer(msg.session, cur)) commit(msg.session);
+        case "sync": {
+          const inc = msg.session;
+          if (cur && inc.id === cur.id && inc.stamp === cur.stamp) {
+            // Same round: keep every move either of us has (nothing gets lost).
+            const moves = mergeMoves(cur.moves, inc.moves);
+            if (moves !== cur.moves) commit({ ...cur, moves });
+            else if (isNewer(inc, cur)) commit(inc);
+          } else if (isNewer(inc, cur)) commit(inc);
           break;
+        }
         case "move": {
           if (!cur || cur.id !== msg.sessionId || cur.round !== msg.round) {
             send({ kind: "sync-req", from: me() });
@@ -108,7 +127,9 @@ export function useGameSession(code: string, lobby: LobbyLike) {
           }
           const next = tryApply(cur, msg.env);
           if (next) commit(next);
-          else if (msg.count > cur.moves.length + 1) send({ kind: "sync-req", from: me() });
+          // Missed a move in between? Ask the room for the full history.
+          const gap = msg.env.seq !== undefined ? msg.env.seq > nextSeq(cur.moves) : msg.count > cur.moves.length + 1;
+          if (gap) send({ kind: "sync-req", from: me() });
           break;
         }
         case "sync-req":
@@ -244,7 +265,7 @@ export function useGameSession(code: string, lobby: LobbyLike) {
     const cur = sessionRef.current;
     const id = myIdRef.current;
     if (!cur || !id) return;
-    const env: MoveEnvelope = { id: crypto.randomUUID(), by: id, move };
+    const env: MoveEnvelope = { id: crypto.randomUUID(), by: id, move, seq: nextSeq(cur.moves) };
     const next = tryApply(cur, env);
     if (!next) return;
     commit(next);

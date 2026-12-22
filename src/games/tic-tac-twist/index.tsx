@@ -1,5 +1,6 @@
 import type { GameDefinition } from "../types";
 import { TicTacTwistBoard } from "./Board";
+import { botSeats } from "../shared/cards/seats";
 import { applyMove, initState, type Move, type SeatIdx, type State } from "./logic";
 
 const INK = "#3d2c3e";
@@ -45,9 +46,11 @@ export const ticTacTwist: GameDefinition<State, Move> = {
     "Win a little board to claim it. Claim three in a row to win.",
     "The cell you pick sends your opponent to that same board.",
     "Sent to a finished board? They may play in any open one.",
+    "Playing alone? You take on the computer.",
   ],
   accent: "#4DABF7",
   minutes: "5–10 min",
+  players: { min: 1, max: 2 },
   settings: [
     {
       key: "timer",
@@ -80,6 +83,16 @@ export const ticTacTwist: GameDefinition<State, Move> = {
       ],
       default: "any",
     },
+    {
+      key: "bot",
+      label: "Computer",
+      help: "Only when you play solo.",
+      options: [
+        { value: "easy", label: "Easy" },
+        { value: "sharp", label: "Sharp" },
+      ],
+      default: "easy",
+    },
   ],
   init: (ctx) =>
     initState({
@@ -92,6 +105,7 @@ export const ticTacTwist: GameDefinition<State, Move> = {
   apply: applyMove,
   outcome: (s) => (s.result ? { winner: s.result.winner === null ? null : s.players[s.result.winner], reason: s.result.reason } : null),
   turnOf: (s) => (s.result ? null : s.players[s.turn]),
+  extraSeats: botSeats,
   Board: TicTacTwistBoard,
   Thumbnail,
 };

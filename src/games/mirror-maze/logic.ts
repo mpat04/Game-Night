@@ -11,7 +11,8 @@ export const OPP: Record<Dir, Dir> = { 1: S, 2: W, 4: N, 8: E };
 
 export type Difficulty = "easy" | "medium" | "hard";
 
-export type Rec = { kind: "finish"; ms: number } | { kind: "stop"; dist: number };
+/** `gone`: reported by someone else because this racer had left the lobby; they rank behind everyone still racing. */
+export type Rec = { kind: "finish"; ms: number } | { kind: "stop"; dist: number; gone?: true };
 
 export type State = {
   size: number;
@@ -121,6 +122,7 @@ export function apply(state: State, move: Move, by: string): State | null {
       // Only someone whose own clock already ran out may speak for an absent racer.
       if (!state.players.includes(move.for) || state.recs[by]?.kind !== "stop") return null;
       who = move.for;
+      rec = { kind: "stop", dist: move.dist, gone: true };
     }
   } else return null;
   if (state.recs[who]) return null;
@@ -132,7 +134,7 @@ export const fmtTime = (ms: number) => `${(ms / 1000).toFixed(1)}s`;
 /** Finishers by time, then everyone else by steps left. */
 export function standings(state: State) {
   const rows = state.players.map((id) => ({ id, rec: state.recs[id] as Rec | undefined }));
-  const key = (r: Rec | undefined) => (!r ? [2, 0] : r.kind === "finish" ? [0, r.ms] : [1, r.dist]);
+  const key = (r: Rec | undefined) => (!r ? [3, 0] : r.kind === "finish" ? [0, r.ms] : [r.gone ? 2 : 1, r.dist]);
   return rows.sort((a, b) => { const x = key(a.rec), y = key(b.rec); return x[0] - y[0] || x[1] - y[1]; });
 }
 
@@ -159,10 +161,15 @@ export function outcome(state: State): Outcome | null {
     return { winner: winners[0], reason };
   }
   if (recs.some((r) => !r)) return null;
-  const dists = recs.map((r) => (r as Extract<Rec, { kind: "stop" }>).dist);
+  // Racers who left the lobby only count if nobody who stayed is left to rank.
+  const stops = recs as Extract<Rec, { kind: "stop" }>[];
+  const stayed = stops.some((r) => !r.gone);
+  const ranked = state.players.map((id, i) => ({ id, dist: stops[i].dist })).filter((_, i) => !stayed || !stops[i].gone);
+  const dists = ranked.map((r) => r.dist);
   const near = Math.min(...dists);
-  const closest = state.players.filter((_, i) => dists[i] === near);
+  const closest = ranked.filter((r) => r.dist === near).map((r) => r.id);
   if (closest.length > 1) return { winner: null, reason: `Time's up! ${duel ? "Both" : `${closest.length} racers tied`} ${steps(near)} from the exit` };
+  if (ranked.length === 1) return { winner: closest[0], reason: `Time's up! ${steps(near)} from the exit, and ${duel ? "the other racer" : "everyone else"} left` };
   if (duel) return { winner: closest[0], reason: `Time's up! Closer to the exit: ${near} vs ${Math.max(...dists)} steps` };
   const next = Math.min(...dists.filter((d) => d !== near));
   return { winner: closest[0], reason: `Time's up! Closest to the exit: ${near} steps (next best ${next})` };
