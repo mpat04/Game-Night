@@ -250,6 +250,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     : toppled
     ? `${seats[toppled.by].nickname} ${toppled.miss ? "missed the tower!" : "toppled the tower!"}`
     : state.turn >= MAX_BLOCKS ? "Sky high!"
+      : myTurn && secs !== null && secs <= 3 ? `Hurry! It drops by itself in ${secs}…`
       : myTurn ? touchOnly ? "Tap anywhere to drop!" : "Click or press Space to drop"
         : activeGone ? `${seats[active].nickname} left · skipping their turn…`
         : !dropperHere ? `${seats[active].nickname} left · ${secs !== null ? "their block drops when time runs out" : "waiting for them to come back"}`
