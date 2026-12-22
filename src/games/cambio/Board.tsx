@@ -315,7 +315,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (stickMode) return `Tap a card you think is ${topFace ? withArticle(topFace) : "a match"}. Wrong guess = penalty card.`;
     if (!myTurn) {
       const who = name(state.turn);
-      if (state.step === "power" && state.power) return `${who}: ${POWER_TEXT[state.power.kind].toLowerCase()}.`;
+      if (state.step === "power" && state.power) return `${who} ${THEIR_POWER[state.power.kind]}…`;
       if (state.step === "decide") return `${who} is deciding whether to swap…`;
       if (state.step === "drawn") return `${who} drew a card…`;
       return `${who}'s turn.`;
@@ -419,10 +419,9 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     const t = setTimeout(() => {
       const el = handRef.current;
       if (!el) return;
-      // Only scroll when most of the hand is out of sight: a nearly-visible hand shouldn't push the header away.
+      // Leave the page alone when the hand is already in view (give or take its footnote).
       const r = el.getBoundingClientRect();
-      const seen = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
-      if (seen >= Math.min(r.height, window.innerHeight) * 0.75) return;
+      if (r.top >= 0 && r.bottom <= window.innerHeight + 32) return;
       el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
     }, 350);
     return () => clearTimeout(t);
@@ -667,7 +666,7 @@ function describe(e: Ev, name: (s: number) => string): string {
     case "swap": return `${who} swapped ${e.face ? faceLabel(e.face) : "a card"} into ${SPOTS[e.slot] ? `the ${SPOTS[e.slot]} spot` : "a penalty spot"}.`;
     case "discard": return `${faceLabel(e.face)} hit the discard pile.`;
     case "power":
-      if (e.power === "peek") return `${who} peeked at one of ${their(e.by)} cards.`;
+      if (e.power === "peek") return `${who} peeked at one of ${who === "You" ? "your" : "their"} own cards.`;
       if (e.power === "spy") return `${who} spied on one of ${their(e.picks[0].seat)} cards.`;
       if (e.power === "blind") return `${who} blind-swapped cards with ${name(e.picks.find((p) => p.seat !== e.by)?.seat ?? e.by)}.`;
       return `${who} looked at two cards and ${e.swapped ? "swapped them" : "kept them"}.`;
@@ -686,6 +685,14 @@ function describe(e: Ev, name: (s: number) => string): string {
     case "final": return e.why === "deck" ? "The deck ran out. Count them up!" : e.why === "alone" ? "Not enough players left. Count them up!" : "Final turns done. Count them up!";
   }
 }
+
+/** Another player's power, as it reads while they use it. */
+const THEIR_POWER: Record<keyof typeof POWER_TEXT, string> = {
+  peek: "is peeking at one of their own cards",
+  spy: "is spying on someone's card",
+  blind: "is blind-swapping a card with someone",
+  look: "is looking at two cards, maybe to swap them",
+};
 
 const SPOTS = ["top-left", "top-right", "bottom-left", "bottom-right"];
 
