@@ -523,7 +523,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       ctx.restore();
       ctx.font = `600 ${Math.max(10, Math.min(14, cell * 0.55))}px ${font}`;
       // Mine first, so it keeps its spot; the rest step aside instead of piling up.
-      const placed: Box[] = [];
+      // Heads count as taken too, so a pill never covers someone's face.
+      const placed: Box[] = tags.map((t): Box => [t.x - cell * 0.5, t.y - cell * 0.5, cell, cell]);
       for (const t of [...tags].sort((a, b) => Number(b.me) - Number(a.me))) drawTag(ctx, t, cell, W, H, placed);
     };
     raf = requestAnimationFrame(draw);
