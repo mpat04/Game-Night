@@ -39,7 +39,7 @@ const CSS = `
 @keyframes ts-hurry { 0%,100%{transform:scale(1)} 50%{transform:scale(1.25)} }
 .ts-hurry { display:inline-block; animation: ts-hurry .5s ease-out; }
 @keyframes ts-fly { 0%{transform:translate(-50%,6px) scale(.7); opacity:0} 20%{transform:translate(-50%,-6px) scale(1.1); opacity:1} 70%{opacity:1} 100%{transform:translate(-50%,-34px) scale(1); opacity:0} }
-.ts-fly { position:absolute; left:50%; top:-4px; pointer-events:none; white-space:nowrap; animation: ts-fly 1.4s ease-out both; }
+.ts-fly { position:absolute; z-index:10; left:50%; top:-4px; pointer-events:none; white-space:nowrap; animation: ts-fly 1.4s ease-out both; }
 @keyframes ts-rise { from{transform:scaleY(0)} to{transform:scaleY(1)} }
 .ts-rise { transform-origin: bottom; animation: ts-rise .55s cubic-bezier(.2,.9,.3,1.15) backwards; }
 @keyframes ts-drop { 0%{transform:translateY(-40px); opacity:0} 60%{transform:translateY(4px); opacity:1} 100%{transform:none} }
@@ -203,7 +203,10 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
               : <span>{mine ? "Not this time." : "Time ran out."} {mine ? "No points lost." : ""}</span>
           ) : <span>The answer is {question.choices[question.answer]}.</span>
         ) : mine ? (
-          <span className="text-ink-soft">Locked in. Waiting for the others…</span>
+          <span className="text-ink-soft">
+            Locked in. Waiting for the others…
+            {online.length > 1 && <span className="tabular-nums"> ({online.filter((id) => id in answers).length} of {online.length})</span>}
+          </span>
         ) : left <= 0 ? (
           <span>Time&apos;s up!</span>
         ) : (
@@ -336,9 +339,9 @@ function useFlip(list: RefObject<HTMLElement | null>, order: string) {
 }
 
 /** A number that counts up to its new value. */
-function CountUp({ value }: { value: number }) {
-  const [shown, setShown] = useState(value);
-  const from = useRef(value);
+function CountUp({ value, from: first = value }: { value: number; from?: number }) {
+  const [shown, setShown] = useState(first);
+  const from = useRef(first);
   useEffect(() => {
     if (value === from.current) return;
     const start = from.current;
@@ -364,6 +367,12 @@ function Final({ state, settings, seats, myId, mySeat, roundKey }: Props) {
   const solo = state.players.length === 1;
   return (
     <>
+      {solo && (
+        <section className="card ts-pop flex flex-col items-center gap-0.5 p-4 text-center">
+          <b className="font-display text-4xl tabular-nums"><CountUp value={rows[0].score} from={0} /> points</b>
+          <span className="font-display text-lg font-semibold text-ink-soft">{rows[0].right} of {state.questions.length} right</span>
+        </section>
+      )}
       {solo && mySeat !== null && <PersonalBest score={rows[0].score} settings={settings} roundKey={roundKey} />}
       {!solo && <Podium rows={rows} seats={seats} myId={myId} />}
       <section className="card p-3">
