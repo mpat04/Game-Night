@@ -77,12 +77,19 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     if (inGame) void setReady(false);
   }, [inGame, setReady]);
 
+  // Someone still typing a word when the game ended (Bomb Pass, Word Grid Rush) shouldn't flip their ready.
+  const leftGameAt = useRef(-Infinity);
+  useEffect(() => {
+    if (!inGame) return;
+    return () => { leftGameAt.current = performance.now(); };
+  }, [inGame]);
+
   // Laptop shortcut: R toggles ready while in the lobby.
   const pickerOpen = showGames && isHost;
   useEffect(() => {
     if (inGame || pickerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e) || performance.now() - leftGameAt.current < 1200) return;
       if (e.key === "r" || e.key === "R") void toggleReady();
     };
     window.addEventListener("keydown", onKey);
