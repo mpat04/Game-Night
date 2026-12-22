@@ -100,7 +100,14 @@ export function TicTacTwistBoard({ state, settings, seats: humanSeats, mySeat, s
   } else {
     status = <><b>{seats[active].nickname}</b> {mySeat === null && !botTurn ? "to play" : "is thinking…"}{anywhere ? " (any board)" : ""}</>;
   }
-  const autoNote = !over && state.last?.auto ? `Time ran out, so a random move was played for ${mySeat === state.last.by ? "you" : seats[state.last.by].nickname}.` : null;
+  // Remember when time ran out on me: against the computer its reply comes at once and would hide the note.
+  const [myAutoAt, setMyAutoAt] = useState<string | null>(null);
+  const autoKey = state.last?.auto && state.last.by === mySeat ? `${roundKey}:${state.moveNo}` : null;
+  if (autoKey && autoKey !== myAutoAt) setMyAutoAt(autoKey);
+  const mineAutoRecent = !!myAutoAt && (myAutoAt === `${roundKey}:${state.moveNo}` || (botTurn ? false : myAutoAt === `${roundKey}:${state.moveNo - 1}`));
+  const autoNote = over ? null
+    : state.last?.auto ? `Time ran out, so a random move was played for ${mySeat === state.last.by ? "you" : seats[state.last.by].nickname}.`
+    : mineAutoRecent ? "Time ran out on your last turn, so a random move was played for you." : null;
 
   const line = state.result?.line;
   const center = (b: number) => [((b % 3) + 0.5) * (100 / 3), (Math.floor(b / 3) + 0.5) * (100 / 3)];
