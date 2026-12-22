@@ -41,6 +41,13 @@ export type Ask = {
   mine: number | null;
   /** Seats still to answer. `owl` is a card they say is a Night Owl, waiting for the dealer to confirm. */
   waiting: Record<number, { due: number; owl: number | null }>;
+  /**
+   * Several people can answer at the same moment, and each device may hear them in a different
+   * order. Anything where the order would matter (who draws which card, how stalls land on the
+   * new street) waits here and happens in seat order once everyone has answered.
+   */
+  paid: Record<number, number[]>;
+  owls: number[];
 };
 
 export type Ev =
@@ -266,7 +273,8 @@ function syncGrants(s: State) {
 
 function pull(s: State): number | null {
   if (!s.draw.length && s.discard.length) {
-    const from = s.discard;
+    // Sorted, so every device lists the same cards the same way.
+    const from = [...s.discard].sort((a, b) => a - b);
     const to = from.map(() => s.nextId++);
     s.discard = [];
     s.draw = [...to];
@@ -383,13 +391,13 @@ function settle(s: State, litBefore: number[]) {
 const litLanes = (s: State) => s.lanes.flat().filter((l) => isLit(s, l)).map((l) => l.id);
 
 /** Aim a trick at `seats`. Anyone with nothing to lose is skipped. */
-function askSeats(s: State, ask: Omit<Ask, "n" | "waiting">, dues: [number, number][]) {
+function askSeats(s: State, ask: Omit<Ask, "n" | "waiting" | "paid" | "owls">, dues: [number, number][]) {
   const waiting: Ask["waiting"] = {};
   for (const [seat, due] of dues) {
     if ((ask.trick === "rush" || ask.trick === "critic") && wealthOf(s, seat) === 0) log(s, { k: "broke", by: seat });
     else waiting[seat] = { due, owl: null };
   }
-  s.ask = Object.keys(waiting).length ? { ...ask, n: ++s.n, waiting } : null;
+  s.ask = Object.keys(waiting).length ? { ...ask, n: ++s.n, waiting, paid: {}, owls: [] } : null;
 }
 
 /** A played card's face is known: check it and apply it. False if it can't be played after all. */
@@ -462,7 +470,8 @@ function accept(s: State, seat: number, given: number[]) {
     const coins = Math.min(due, s.coins[seat]);
     s.coins[seat] -= coins;
     s.coins[by] += coins;
-    for (const id of given) { lift(s, seat, id); place(s, by, id); }
+    for (const id of given) lift(s, seat, id);
+    if (given.length) ask.paid[seat] = given;
     log(s, { k: "paid", by: seat, to: by, coins, stalls: given });
   } else if (ask.stall !== null && laneOfStall(s, seat, ask.stall)) {
     lift(s, seat, ask.stall);
@@ -485,7 +494,13 @@ function accept(s: State, seat: number, given: number[]) {
 function answered(s: State, seat: number) {
   if (!s.ask) return;
   delete s.ask.waiting[seat];
-  if (!Object.keys(s.ask.waiting).length) s.ask = null;
+  if (Object.keys(s.ask.waiting).length) return;
+  const { by, paid, owls } = s.ask;
+  s.ask = null;
+  for (let p = 0; p < s.players.length; p++) {
+    for (const id of [...(paid[p] ?? [])].sort((a, b) => a - b)) place(s, by, id);
+    if (owls.includes(p) && !s.out[p]) give(s, p, 1);
+  }
 }
 
 /** The dealer named the card someone says is a Night Owl. */
@@ -496,7 +511,7 @@ function resolveOwl(s: State, seat: number, id: number): boolean {
   s.hands[seat] = s.hands[seat].filter((c) => c !== id);
   s.discard.push(id);
   log(s, { k: "owl", by: seat, to: s.ask!.by });
-  give(s, seat, 1);
+  s.ask!.owls.push(seat);
   answered(s, seat);
   return true;
 }
@@ -679,7 +694,13 @@ function step(prev: State, move: Move, by: string, fromDealer: boolean): State |
       s.coins[t] = 0;
       log(s, { k: "drop", seat: t });
       if (s.pending?.seat === t) s.pending = null;
-      if (s.ask?.by === t) s.ask = null;
+      if (s.ask?.by === t) {
+        // What people already handed over has nowhere to go, and Night Owls still earn their card.
+        const { paid, owls } = s.ask;
+        s.ask = null;
+        s.discard.push(...Object.values(paid).flat());
+        for (let p = 0; p < s.players.length; p++) if (owls.includes(p)) give(s, p, 1);
+      }
       else if (s.ask?.waiting[t]) answered(s, t);
       const left = live(s);
       if (left.length === 1) { finish(s, left[0]); syncGrants(s); return s; }
