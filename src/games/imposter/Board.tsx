@@ -40,7 +40,7 @@ const nameOf = (seats: Seat[], id: string, myId: string) => (id === myId ? "You"
 const tint = (seat: Seat | undefined, pct: number) =>
   seat ? `color-mix(in srgb, ${getColor(seat.color).hex} ${pct}%, var(--color-paper))` : undefined;
 
-export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }: Props) {
+export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey, holdResult }: Props) {
   const playing = mySeat !== null;
   const speaker = speakerOf(state);
   const referee = refereeOf(seats, online);
@@ -48,6 +48,11 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
   // ---- vote reveal: play it once when the vote closes in front of us ----------
   const [drama, setDrama] = useState(false);
   const closeDrama = useCallback(() => setDrama(false), []);
+  // The result card (and the winners' confetti) waits for the vote count to finish.
+  useEffect(() => {
+    holdResult?.(drama);
+  }, [drama, holdResult]);
+  useEffect(() => () => holdResult?.(false), [holdResult]);
   const [seenPhase, setSeenPhase] = useState(state.phase);
   if (seenPhase !== state.phase) {
     setSeenPhase(state.phase);
@@ -76,10 +81,10 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
       <style>{CSS}</style>
 
       <div className="flex flex-col gap-3">
-        {state.phase === "done" ? (
+        {state.phase === "done" && !drama ? (
           <Reveal state={state} seats={seats} myId={myId} />
         ) : playing ? (
-          <SecretCard key={roundKey} state={state} myId={myId} />
+          <SecretCard key={roundKey} state={state} myId={myId} compact={state.phase !== "reveal"} />
         ) : (
           <div className="card p-4 text-center font-display text-lg font-semibold text-ink-soft">
             You&apos;re watching. The word stays secret until the end.
@@ -104,7 +109,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
           <VotePanel state={state} seats={seats} myId={myId} playing={playing} online={online}
             onVote={(target) => sendMove({ type: "vote", target })} />
         )}
-        {state.phase === "guess" && (
+        {state.phase === "guess" && !drama && (
           <GuessPanel state={state} seats={seats} myId={myId} online={online}
             onGuess={(word) => sendMove({ type: "guess", word })} />
         )}
@@ -113,7 +118,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
       {drama && <VoteDrama state={state} seats={seats} myId={myId} onClose={closeDrama} />}
 
       <div className="flex flex-col gap-3">
-        <Table state={state} seats={seats} myId={myId} online={online} />
+        <Table state={state} seats={seats} myId={myId} online={online} hideTruth={drama} />
         {(state.clueMode === "typed" || state.clues.some((c) => c.skipped)) && state.clues.length > 0 && (
           <ClueList state={state} seats={seats} myId={myId} />
         )}
@@ -135,7 +140,8 @@ function blockedBy(state: State): string[] {
 
 // ---- secret card ------------------------------------------------------------
 
-function SecretCard({ state, myId }: { state: State; myId: string }) {
+/** After everyone has peeked, the card shrinks so the clue and vote controls sit higher up on phones. */
+function SecretCard({ state, myId, compact }: { state: State; myId: string; compact: boolean }) {
   const [open, setOpen] = useState(false);
   const secret = secretFor(state, myId);
   const cat = CATEGORIES[state.category].label;
@@ -169,11 +175,22 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
       type="button"
       {...hold}
       aria-label="Hold to see your secret"
-      className="card relative flex min-h-[150px] w-full touch-none select-none flex-col items-center justify-center gap-1 p-4 text-center sm:min-h-[180px]"
+      className={`card relative flex w-full touch-none select-none flex-col items-center justify-center gap-1 p-4 text-center transition-[min-height] duration-300 ${compact ? "min-h-[64px] py-2" : "min-h-[150px] sm:min-h-[180px]"}`}
       style={{ background: open ? (secret.imposter ? "#ffd6dc" : "#d8f5e9") : "#efe3f7", WebkitTouchCallout: "none" }}
     >
       <span key={open ? "open" : "shut"} className="ip-flip flex flex-col items-center gap-1">
-      {open ? (
+      {open && compact ? (
+        secret.imposter ? (
+          <span className="flex items-center gap-2 font-display text-xl font-bold text-berry-dark">
+            <ImposterMask size={32} /> Imposter{showCat ? <span className="text-base text-ink-soft">· {cat}</span> : null}
+          </span>
+        ) : (
+          <span className="flex items-baseline gap-2">
+            {showCat && <span className="text-xs font-extrabold uppercase text-ink-soft">{cat}</span>}
+            <span className="break-words font-display text-3xl font-bold">{secret.word}</span>
+          </span>
+        )
+      ) : open ? (
         secret.imposter ? (
           <>
             <ImposterMask size={56} />
@@ -191,6 +208,11 @@ function SecretCard({ state, myId }: { state: State; myId: string }) {
             </span>
           </>
         )
+      ) : compact ? (
+        <span className="flex items-center gap-2 font-display text-lg font-bold">
+          <span className="text-2xl" aria-hidden>🤫</span> Hold to peek again
+          <span className="hidden text-sm font-semibold text-ink-soft [@media(pointer:fine)]:inline">· or hold Space</span>
+        </span>
       ) : (
         <>
           <span className="text-4xl" aria-hidden>🤫</span>
@@ -279,8 +301,9 @@ function CluePanel({ state, seats, myId, speaker, online, onClue }: {
       ) : (
         <p className="flex items-center gap-2 font-display text-lg font-semibold">
           {seat && <Sprite sprite={seat.sprite} color={seat.color} size={34} bounce />}
-          {seat?.nickname ?? "Someone"} is {state.clueMode === "typed" ? "typing" : "saying"} a clue…
-          {!online.includes(speaker) && <span className="text-sm text-ink-soft">(left, skipping soon)</span>}
+          {online.includes(speaker)
+            ? <>{seat?.nickname ?? "Someone"} is {state.clueMode === "typed" ? "typing" : "saying"} a clue…</>
+            : <>{seat?.nickname ?? "Someone"} left. Skipping their turn…</>}
         </p>
       )}
     </div>
@@ -293,6 +316,21 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
   const mine = state.votes[myId];
   const voted = Object.keys(state.votes).length;
   const missing = state.players.filter((p) => !(p in state.votes));
+  const choices = seats.filter((s) => s.playerId !== myId);
+
+  // Laptop: press 1, 2, 3… to vote.
+  useEffect(() => {
+    if (!playing) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select")) return;
+      const n = Number(e.key);
+      if (Number.isInteger(n) && n >= 1 && n <= choices.length) { e.preventDefault(); onVote(choices[n - 1].playerId); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [playing, choices, onVote]);
+
   return (
     <div className={`card flex flex-col gap-2.5 p-4 ${playing && !mine ? "ip-glow" : ""}`} style={{ background: "color-mix(in srgb, #ffb238 16%, var(--color-paper))" }}>
       <p className="font-display text-lg font-semibold">
@@ -300,14 +338,16 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
       </p>
       {playing && (
         <div className="grid grid-cols-2 gap-2">
-          {seats.filter((s) => s.playerId !== myId).map((s) => (
+          {choices.map((s, k) => (
             <button key={s.playerId}
               className={`btn btn-small justify-start ${mine === s.playerId ? "btn-primary" : "btn-secondary"}`}
               style={mine === s.playerId ? undefined : { background: tint(s, 22) }}
               aria-pressed={mine === s.playerId}
+              aria-keyshortcuts={k < 9 ? String(k + 1) : undefined}
               onClick={() => onVote(s.playerId)}>
               <Sprite sprite={s.sprite} color={s.color} size={26} />
               <span className="truncate">{s.nickname}</span>
+              {k < 9 && <kbd className="ml-auto hidden rounded border-2 border-line bg-paper px-1 text-xs text-ink-soft [@media(pointer:fine)]:inline">{k + 1}</kbd>}
             </button>
           ))}
         </div>
@@ -421,7 +461,7 @@ function VoteDrama({ state, seats, myId, onClose }: { state: State; seats: Seat[
   const imp = seatOf(seats, state.imposter);
   const max = Math.max(1, ...Object.values(tally));
   return (
-    <div className="ip-fade fixed inset-0 z-40 grid place-items-center bg-ink/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Vote results" onClick={onClose}>
+    <div className="ip-fade fixed inset-0 z-40 grid place-items-center bg-ink/70 p-4 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Vote results" onClick={onClose}>
       <div className="card ip-pop flex w-full max-w-sm flex-col gap-3 p-5 text-center" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-display text-2xl font-bold">The votes are in…</h2>
         <div className="flex flex-col gap-2">
@@ -478,11 +518,12 @@ function VoteDrama({ state, seats, myId, onClose }: { state: State; seats: Seat[
 
 // ---- table + clue list ------------------------------------------------------
 
-function Table({ state, seats, myId, online }: { state: State; seats: Seat[]; myId: string; online: string[] }) {
+function Table({ state, seats, myId, online, hideTruth }: { state: State; seats: Seat[]; myId: string; online: string[]; hideTruth: boolean }) {
   const speaker = speakerOf(state);
-  const done = state.phase === "done";
+  // Behind the vote count, don't give the imposter away.
+  const done = (state.phase === "done" || state.phase === "guess") && !hideTruth;
   return (
-    <div className="card grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4">
+    <div className="card grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-3">
       {state.order.map((id) => {
         const s = seatOf(seats, id);
         if (!s) return null;
