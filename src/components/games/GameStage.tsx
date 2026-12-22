@@ -112,7 +112,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           Watching:
           {watchers.map((p) => (
             <span key={p.playerId} className="flex items-center gap-1 rounded-full border-2 border-line bg-paper py-0.5 pl-0.5 pr-2">
-              <Sprite sprite={p.sprite} color={p.color} size={20} />{p.nickname}
+              <Sprite sprite={p.sprite} color={p.color} size={20} />{p.playerId === myId ? "You" : p.nickname}
             </span>
           ))}
         </footer>

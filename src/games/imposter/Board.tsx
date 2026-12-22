@@ -310,6 +310,21 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
   const mine = state.votes[myId];
   const voted = Object.keys(state.votes).length;
   const missing = state.players.filter((p) => !(p in state.votes));
+  const choices = seats.filter((s) => s.playerId !== myId);
+
+  // Laptop: press 1, 2, 3… to vote.
+  useEffect(() => {
+    if (!playing) return;
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select")) return;
+      const n = Number(e.key);
+      if (Number.isInteger(n) && n >= 1 && n <= choices.length) { e.preventDefault(); onVote(choices[n - 1].playerId); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [playing, choices, onVote]);
+
   return (
     <div className={`card flex flex-col gap-2.5 p-4 ${playing && !mine ? "ip-glow" : ""}`} style={{ background: "color-mix(in srgb, #ffb238 16%, var(--color-paper))" }}>
       <p className="font-display text-lg font-semibold">
@@ -317,14 +332,16 @@ function VotePanel({ state, seats, myId, playing, online, onVote }: {
       </p>
       {playing && (
         <div className="grid grid-cols-2 gap-2">
-          {seats.filter((s) => s.playerId !== myId).map((s) => (
+          {choices.map((s, k) => (
             <button key={s.playerId}
               className={`btn btn-small justify-start ${mine === s.playerId ? "btn-primary" : "btn-secondary"}`}
               style={mine === s.playerId ? undefined : { background: tint(s, 22) }}
               aria-pressed={mine === s.playerId}
+              aria-keyshortcuts={k < 9 ? String(k + 1) : undefined}
               onClick={() => onVote(s.playerId)}>
               <Sprite sprite={s.sprite} color={s.color} size={26} />
               <span className="truncate">{s.nickname}</span>
+              {k < 9 && <kbd className="ml-auto hidden rounded border-2 border-line bg-paper px-1 text-xs text-ink-soft [@media(pointer:fine)]:inline">{k + 1}</kbd>}
             </button>
           ))}
         </div>
@@ -499,7 +516,7 @@ function Table({ state, seats, myId, online }: { state: State; seats: Seat[]; my
   const speaker = speakerOf(state);
   const done = state.phase === "done";
   return (
-    <div className="card grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-4">
+    <div className="card grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-3">
       {state.order.map((id) => {
         const s = seatOf(seats, id);
         if (!s) return null;
