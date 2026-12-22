@@ -35,7 +35,13 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const game = useGameSession(code, lobby);
   const myId = lobby.myId ?? "";
   const inGame = !!game.session;
-  const browsingName = game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
+  // Only the host who is here now can be "setting up" a game: a host who left with the
+  // picker open shouldn't leave "<new host> is setting up …" behind.
+  const browsingName = !host || game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
+  const setBrowsing = game.setBrowsing;
+  useEffect(() => {
+    setBrowsing(null);
+  }, [hostId, setBrowsing]);
   const toggleReady = actions.toggleReady;
 
   // The host is gone (closed the tab, say): whoever takes over can act right away
@@ -51,14 +57,19 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     ...game,
     actions: { ...game.actions, nextRound: asHost(game.actions.nextRound), rematch: asHost(game.actions.rematch), end: asHost(game.actions.end) },
   };
+  // Remember the host's name, so "Mit left" still reads right once they're gone (even if they were only watching).
+  const [hostName, setHostName] = useState<string | null>(null);
+  if (host && host.nickname !== hostName) setHostName(host.nickname);
   const hostNote = !actingHost && nextHost
-    ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? "The host"} left. ${nextHost.nickname} picks what's next.`
+    ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? hostName ?? "The host"} left. ${nextHost.nickname} picks what's next.`
     : !actingHost && host ? `Waiting for ${host.nickname}…` : null;
 
-  // Coming from the (long) setup form on a phone, or out of a game: start at the top.
+  // Coming from the (long) setup form on a phone, out of a game, or into a different
+  // game (Change game / Rematch): start at the top, not where the last board left off.
+  const sessionId = game.session?.id ?? null;
   useEffect(() => {
     window.scrollTo({ top: 0 });
-  }, [inGame]);
+  }, [inGame, sessionId]);
 
   // A match starting uses up everyone's "ready", so the lobby is fresh afterwards.
   const setReady = actions.setReady;
@@ -66,12 +77,19 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     if (inGame) void setReady(false);
   }, [inGame, setReady]);
 
+  // Someone still typing a word when the game ended (Bomb Pass, Word Grid Rush) shouldn't flip their ready.
+  const leftGameAt = useRef(-Infinity);
+  useEffect(() => {
+    if (!inGame) return;
+    return () => { leftGameAt.current = performance.now(); };
+  }, [inGame]);
+
   // Laptop shortcut: R toggles ready while in the lobby.
   const pickerOpen = showGames && isHost;
   useEffect(() => {
     if (inGame || pickerOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+      if (e.repeat || e.metaKey || e.ctrlKey || e.altKey || typing(e) || performance.now() - leftGameAt.current < 1200) return;
       if (e.key === "r" || e.key === "R") void toggleReady();
     };
     window.addEventListener("keydown", onKey);
@@ -117,6 +135,13 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
           onChangeGame={asHost(() => setShowGames(true))} onLeave={actions.leave} />
         {picker}
         {toastLayer}
+        {!isHost && host && game.browsing && (
+          <div className="toast-in pointer-events-none fixed inset-x-0 bottom-[max(0.75rem,env(safe-area-inset-bottom))] z-40 flex justify-center px-3" aria-live="polite">
+            <span className="rounded-full border-[3px] border-ink bg-butter px-4 py-1 text-center font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
+              <span className="waiting-dots">{host.nickname} is {browsingName ? `setting up ${browsingName}` : "picking the next game"}</span>
+            </span>
+          </div>
+        )}
       </>
     );
   }
@@ -179,8 +204,9 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
             {me?.ready ? "✓ Ready!" : "Ready up"}
             <kbd className="hidden rounded-md border-2 border-ink/30 px-1.5 font-sans text-xs text-ink-soft sm:inline">R</kbd>
           </button>
-          {isHost ? (
-            <button className="btn btn-primary flex-1 sm:ml-auto sm:flex-none" onClick={() => setShowGames(true)}>
+          {actingHost ? (
+            // The host closed their tab: whoever takes over needn't wait out the grace period.
+            <button className="btn btn-primary flex-1 sm:ml-auto sm:flex-none" onClick={asHost(() => setShowGames(true))}>
               Choose a game
             </button>
           ) : (
@@ -188,7 +214,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
               {browsingName ? (
                 <><b className="text-ink">{host?.nickname ?? "The host"}</b> is setting up <b className="text-ink">{browsingName}</b>…</>
               ) : (
-                <>Waiting for <b className="text-ink">{host?.nickname ?? "the host"}</b> to pick a game…</>
+                <>Waiting for <b className="text-ink">{(host ?? nextHost)?.nickname ?? "the host"}</b> to pick a game…</>
               )}
             </p>
           )}
