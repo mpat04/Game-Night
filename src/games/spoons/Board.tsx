@@ -187,6 +187,11 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   // Grabs stay out of the log until the hand is over, so nobody is tipped off.
   const dealtAt = state.log.findLast((e) => e.k === "deal")?.n ?? 0;
   const quiet = (e: State["log"][number]) => live && e.n > dealtAt && (e.k === "first" || e.k === "grab" || e.k === "nope");
+  // After the hand: who grabbed, in the order they did, then who missed out.
+  const recap = live || state.phase === "setup" ? [] : state.log.filter((e) => e.n > dealtAt).flatMap((e) =>
+    e.k === "first" ? [{ seat: e.by, rank: e.rank as string | null, lost: false }]
+      : e.k === "grab" ? [{ seat: e.by, rank: null, lost: false }]
+        : e.k === "lose" ? [{ seat: e.seat, rank: null, lost: true }] : []);
   const gone = live || state.phase === "setup" ? goneSeats(state.players, state.out, state.dealer, me, online, isBot) : [];
 
   return (
@@ -198,7 +203,8 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             {c.includes(seat) && live && (
               <div className="flex items-center gap-1 text-xs font-bold text-ink-soft">
                 {state.hands[seat].length ? <span className="flex">{state.hands[seat].map((id, i) => <span key={id} className={i ? "-ml-5 sm:-ml-7" : ""}><CardBack size="xs" /></span>)}</span> : null}
-                {(c[0] === seat ? 0 : state.queues[seat]?.length ?? 0) > 0 && <span>+{state.queues[seat].length} waiting</span>}
+                {/* Once a spoon is gone, a pile-up would point at whoever took it, so the counts go quiet. */}
+                {!state.grabbed.length && (c[0] === seat ? 0 : state.queues[seat]?.length ?? 0) > 0 && <span>+{state.queues[seat].length} waiting</span>}
               </div>
             )}
           </SeatBox>
@@ -233,6 +239,20 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           })}
         </div>
         <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{note ?? prompt}</p>
+        {recap.length > 0 && (
+          <ol className="flex max-w-xl flex-wrap justify-center gap-1.5" aria-label="Who grabbed, in order">
+            {recap.map((r, i) => (
+              <li
+                key={`${r.seat}:${i}`}
+                className={`pop-in flex items-center gap-1 rounded-full border-2 border-ink py-0.5 pl-0.5 pr-2 text-sm font-bold ${r.lost ? "bg-berry text-white" : "bg-paper"}`}
+                style={{ animationDelay: `${i * 140}ms` }}
+              >
+                <Sprite sprite={seats[r.seat].sprite} color={seats[r.seat].color} size={20} />
+                {r.lost ? `${name(r.seat)}: no spoon` : `${i + 1}. ${name(r.seat)}${r.rank ? ` · four ${rankName(r.rank)}` : ""}`}
+              </li>
+            ))}
+          </ol>
+        )}
         {inHand && live && (
           <button
             className="btn btn-secondary touch-manipulation px-8 text-lg"
