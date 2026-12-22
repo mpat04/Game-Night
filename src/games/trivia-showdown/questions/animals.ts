@@ -31,7 +31,7 @@ export const animals: Bank = {
     ["Which mammals are the only ones capable of true powered flight?", "Bats", "Flying squirrels", "Sugar gliders", "Colugos"],
     ["What is the largest species of big cat?", "Tiger", "Lion", "Jaguar", "Leopard"],
     ["What is the largest species of shark?", "Whale shark", "Great white shark", "Tiger shark", "Hammerhead shark"],
-    ["Which sea creature gives birth from the male?", "Seahorse", "Starfish", "Dolphin", "Lobster"],
+    ["In which sea creature does the male carry the eggs and give birth?", "Seahorse", "Starfish", "Dolphin", "Lobster"],
     ["What is a male deer often called?", "Buck", "Doe", "Ram", "Gander"],
     ["Koalas eat mainly the leaves of which tree?", "Eucalyptus", "Oak", "Maple", "Bamboo"],
     ["What is the largest living species of penguin?", "Emperor penguin", "King penguin", "Little penguin", "Rockhopper penguin"],
