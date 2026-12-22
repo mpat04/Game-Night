@@ -194,7 +194,8 @@ function GameSetup({ game, players, myId, onStart }: {
           )}
         </div>
 
-        {game.settings.map((def) => (
+        {/* A solo-only setting (the computer opponent's level) only shows when you play solo. */}
+        {game.settings.filter((def) => present.length === 1 || !/only when you play solo/i.test(def.help ?? "")).map((def) => (
           <Segmented
             key={def.key}
             label={def.label}
