@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { PlayerPresence } from "@/lib/backend";
 import { getGame } from "./registry";
 import { randomSeed } from "./rng";
-import { champion, insertAt, isNewer, mergeMoves, nextSeq, tally, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
+import { champion, digestOf, digestWants, insertAt, isNewer, mergeMoves, nextSeq, sameDigest, tally, type GameMsg, type GameSession, type MoveEnvelope } from "./session";
 import type { Outcome, Seat, Settings } from "./types";
 
 type LobbyLike = {
@@ -20,6 +20,8 @@ type LobbyLike = {
 
 const storeKey = (code: string) => `gn-game:${code}`;
 const SYNC_EVERY_MS = 8_000;
+/** Don't ask for the full session more often than this (the next digest heals anything missed). */
+const REQ_GAP_MS = 1_500;
 
 // Replaying moves is cheap, but cache per session object so renders don't redo it.
 const stateCache = new WeakMap<GameSession, unknown>();
@@ -105,6 +107,14 @@ export function useGameSession(code: string, lobby: LobbyLike) {
   useEffect(() => {
     const me = () => myIdRef.current ?? "";
     let jitter: ReturnType<typeof setTimeout> | null = null;
+    let lastReq = 0;
+    // Ask one player (`to`) for the full session, at most once per REQ_GAP_MS.
+    const request = (to: string) => {
+      const now = Date.now();
+      if (now - lastReq < REQ_GAP_MS) return;
+      lastReq = now;
+      send({ kind: "sync-req", from: me(), to });
+    };
     const unsub = subscribeGame((raw) => {
       const msg = raw as GameMsg;
       const cur = sessionRef.current;
@@ -118,32 +128,49 @@ export function useGameSession(code: string, lobby: LobbyLike) {
             if (moves !== cur.moves) commit({ ...cur, moves });
             else if (isNewer(inc, cur)) commit(inc);
           } else if (isNewer(inc, cur)) commit(inc);
+          // Someone already sent the room what we were about to send: stay quiet.
+          const after = sessionRef.current;
+          if (jitter && after && sameDigest(digestOf(after), digestOf(inc))) {
+            clearTimeout(jitter);
+            jitter = null;
+          }
           break;
         }
+        case "digest":
+          // A player's periodic summary. Only fetch the full session if theirs is ahead of ours.
+          if (msg.from !== me() && digestWants(msg.digest, cur ? digestOf(cur) : null)) request(msg.from);
+          break;
         case "move": {
           if (!cur || cur.id !== msg.sessionId || cur.round !== msg.round) {
-            send({ kind: "sync-req", from: me() });
+            request(msg.from);
             break;
           }
           const next = tryApply(cur, msg.env);
           if (next) commit(next);
-          // Missed a move in between? Ask the room for the full history.
+          // Missed a move in between? Ask the mover, who has the full history.
           const gap = msg.env.seq !== undefined ? msg.env.seq > nextSeq(cur.moves) : msg.count > cur.moves.length + 1;
-          if (gap) send({ kind: "sync-req", from: me() });
+          if (gap) request(msg.from);
           break;
         }
-        case "sync-req":
+        case "sync-req": {
+          if (msg.from === me()) break;
           // Someone just (re)joined: tell them if the host is busy setting up a game.
-          if (msg.from !== me() && hostIdRef.current === me() && browsingRef.current)
+          if (!msg.to && hostIdRef.current === me() && browsingRef.current)
             send({ kind: "browsing", from: me(), gameId: browsingRef.current });
-          if (cur && msg.from !== me() && !jitter) {
-            // Everyone who knows the match answers; a little jitter spreads them out.
+          if (msg.to && msg.to !== me()) break;
+          if (cur && !jitter) {
+            // Asked by name: answer right away. Asked the room: the host answers first and
+            // everyone else waits longer, dropping out if someone sends the same session.
+            const delay = msg.to ? 20 + Math.random() * 80
+              : hostIdRef.current === me() ? 30 + Math.random() * 100
+              : 500 + Math.random() * 700;
             jitter = setTimeout(() => {
               jitter = null;
               if (sessionRef.current) send({ kind: "sync", from: me(), session: sessionRef.current });
-            }, 50 + Math.random() * 400);
+            }, delay);
           }
           break;
+        }
         case "signal":
           if (cur && cur.id === msg.sessionId && cur.round === msg.round)
             for (const fn of signalListeners.current) fn(msg.from, msg.data);
@@ -168,11 +195,12 @@ export function useGameSession(code: string, lobby: LobbyLike) {
   const active = session && session.status === "playing" && getGame(session.gameId) ? session : null;
   const amPlaying = !!active && !!myId && active.seats.some((s) => s.playerId === myId);
 
-  // Players re-announce the match now and then, in case a message got lost.
+  // Players re-announce a short digest of the match now and then, so anyone who
+  // missed a message notices and asks for the full session.
   useEffect(() => {
     if (!amPlaying || !myId) return;
     const t = setInterval(() => {
-      if (sessionRef.current) send({ kind: "sync", from: myId, session: sessionRef.current });
+      if (sessionRef.current) send({ kind: "digest", from: myId, digest: digestOf(sessionRef.current) });
     }, SYNC_EVERY_MS);
     return () => clearInterval(t);
   }, [amPlaying, myId, send]);

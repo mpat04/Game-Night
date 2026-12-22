@@ -62,10 +62,28 @@ export type GameSession = {
   status: "playing" | "ended";
 };
 
+/**
+ * A few dozen bytes that stand for a whole session: players send this every few
+ * seconds instead of the full move history, and anyone whose own digest differs
+ * asks for the full session (`sync-req`).
+ */
+export type SessionDigest = {
+  id: string;
+  stamp: number;
+  round: number;
+  status: GameSession["status"];
+  /** Number of moves. */
+  count: number;
+  /** Hash over every move id in agreed order, so equal-length histories with different moves differ. */
+  hash: string;
+};
+
 export type GameMsg =
   | { kind: "session"; from: string; session: GameSession }
   | { kind: "move"; from: string; sessionId: string; round: number; env: MoveEnvelope; count: number }
-  | { kind: "sync-req"; from: string }
+  /** Ask for the full session. With `to`, only that player answers; without, the host answers first and others back off. */
+  | { kind: "sync-req"; from: string; to?: string }
+  | { kind: "digest"; from: string; digest: SessionDigest }
   | { kind: "sync"; from: string; session: GameSession }
   | { kind: "signal"; from: string; sessionId: string; round: number; data: unknown }
   | { kind: "browsing"; from: string; gameId: string | null };
@@ -85,6 +103,41 @@ export function isNewer(incoming: GameSession, current: GameSession | null) {
     if (a !== b) return a < b;
   }
   return false;
+}
+
+const digestCache = new WeakMap<GameSession, SessionDigest>();
+
+/** The session's digest (cached per session object). */
+export function digestOf(s: GameSession): SessionDigest {
+  const hit = digestCache.get(s);
+  if (hit) return hit;
+  // FNV-1a (32-bit) over the move ids, comma-separated, in agreed order.
+  let h = 0x811c9dc5;
+  for (const m of s.moves) {
+    for (let i = 0; i < m.id.length; i++) h = Math.imul(h ^ m.id.charCodeAt(i), 0x01000193);
+    h = Math.imul(h ^ 44, 0x01000193);
+  }
+  const d: SessionDigest = { id: s.id, stamp: s.stamp, round: s.round, status: s.status, count: s.moves.length, hash: (h >>> 0).toString(36) };
+  digestCache.set(s, d);
+  return d;
+}
+
+export function sameDigest(a: SessionDigest, b: SessionDigest) {
+  return a.id === b.id && a.stamp === b.stamp && a.status === b.status && a.count === b.count && a.hash === b.hash;
+}
+
+/**
+ * Should a device holding `mine` fetch the full session behind `theirs`?
+ * Yes when theirs would win `isNewer`, or when both hold the same number of
+ * different moves (merging gives both sides the union). No when ours is ahead:
+ * they will ask us when they see our digest.
+ */
+export function digestWants(theirs: SessionDigest, mine: SessionDigest | null) {
+  if (!mine) return true;
+  if (theirs.stamp !== mine.stamp) return theirs.stamp > mine.stamp;
+  if (theirs.id !== mine.id) return false;
+  if (theirs.count !== mine.count) return theirs.count > mine.count;
+  return theirs.hash !== mine.hash;
 }
 
 export const BEST_OF_OPTIONS = [1, 3, 5] as const;
