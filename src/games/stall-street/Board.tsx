@@ -142,8 +142,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const tapHand = (id: number) => {
     if (picked.toss) {
       const has = picked.toss.includes(id);
-      if (!has && picked.toss.length >= mustToss) return;
-      setPicked({ toss: has ? picked.toss.filter((x) => x !== id) : [...picked.toss, id] });
+      // Full already? The new pick replaces the oldest one, so changing your mind is one tap.
+      setPicked({ toss: has ? picked.toss.filter((x) => x !== id) : [...picked.toss.slice(picked.toss.length >= mustToss ? 1 : 0), id] });
       return;
     }
     // Any time: a tap shows what a card does.
@@ -187,7 +187,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           const have = lane?.cards.length ?? 0;
           return {
             key: t, tone: i === 0 ? "primary" as const : undefined, run: () => doPlay({ trade: t }),
-            label: tradeLabel(t, have, i > 0, def.kind === "stall" ? "Open it: " : ""),
+            label: tradeLabel(t, have, i > 0 && options.length > 3, def.kind === "stall" ? "Open it: " : ""),
           };
         }),
       }];
@@ -232,6 +232,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           if (!give.length) { text = `${text} You have no stall in an unlit lane to offer.`; break; }
           if (!from.length) { text = `${text} Nobody has one to offer right now.`; break; }
           if (aim.stall === undefined || !from.some((f) => f.ids.includes(aim.stall!))) {
+            text = `${text} First pick the stall you want, then one of yours to give.`;
             groups = from.map(({ p, ids }) => stallChoices(p, ids, (id) => setPicked({ card, aim: { seat: p, stall: id } })));
           } else {
             text = `Give which stall for ${cardOf(state, aim.stall)?.name}?`;
@@ -255,10 +256,13 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     text = def.kind === "trick" ? TRICKS[def.trick].text : def.kind === "stall"
       ? `A ${TRADES[def.trade].name} stall. ${TRADES[def.trade].size} of them light the lane for ${TRADES[def.trade].lanterns} lantern${TRADES[def.trade].lanterns > 1 ? "s" : ""}.`
       : def.any ? "Fits any trade, but can't light a lane alone." : "Fits either trade.";
+    // Why there's no Play button right now.
+    if (free && state.toTake > 0) text += ` Take your card${state.toTake === 1 ? "" : "s"} first, then you can play it.`;
+    else if (acting && !state.actions) text += " You're out of actions this turn.";
     // Just looking (it's not my turn, or I'm out of actions): never hide the way onward.
     groups = [{ choices: [
       ...(free && state.toTake > 0 && (state.draw.length || state.discard.length) ? [{ key: "draw", tone: "primary" as const, label: `Draw ${state.toTake} from the deck`, run: takeDeck }] : []),
-      ...(acting ? [{ key: "end", tone: "primary" as const, label: "End turn", run: endTurn }] : []),
+      ...(acting ? [{ key: "end", tone: "primary" as const, label: mustToss ? `Toss ${mustToss} and end turn` : "End turn", run: endTurn }] : []),
       { key: "back", label: "Close", run: clear },
     ] }];
   } else if (cart !== null && me !== null) {
@@ -268,9 +272,9 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     text = "Moving a cart is free.";
     groups = [{
       choices: [
-        ...tradesFor(d).filter((t) => t !== at.trade).map((t): Choice => {
+        ...tradesFor(d).filter((t) => t !== at.trade).map((t, _, to): Choice => {
           const have = state.lanes[me].find((l) => l.trade === t && l.cards.length < TRADES[t].size)?.cards.length ?? 0;
-          return { key: t, tone: have ? "primary" : undefined, label: tradeLabel(t, have, true), run: () => { sendMove({ t: "shift", id: cart, trade: t }); clear(); } };
+          return { key: t, tone: have ? "primary" : undefined, label: tradeLabel(t, have, to.length > 3, to.length > 3 ? "" : "Move to "), run: () => { sendMove({ t: "shift", id: cart, trade: t }); clear(); } };
         }),
         { key: "back", label: "Leave it here", run: clear },
       ],
@@ -281,6 +285,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     const d = cardOf(state, buying)!;
     title = d.name;
     text = d.kind === "trick" ? TRICKS[d.trick].text : d.kind === "stall" ? `A ${TRADES[d.trade].name} stall.` : d.any ? "Fits any trade, but can't light a lane alone." : "Fits either trade.";
+    text = `${text} Buying uses 1 action and puts it in your hand.`;
     groups = [{ choices: [
       { key: "buy", tone: "primary", label: <>Buy for {buyPrice(d)} <Coin size={18} /></>, run: () => { sendMove({ t: "buy", id: buying }); clear(); } },
       { key: "back", label: "Cancel", run: clear },
@@ -311,6 +316,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       : ask.trick === "magpie" ? "It leaves your street for theirs."
       : need > 0 ? (all.length ? `You owe ${asked.due} and have ${state.coins[me]}. Cover the other ${need} with stalls (no change given).` : `You owe ${asked.due}, but ${state.coins[me]} is all you have.`)
       : "";
+    // Picked more than needed by hand? Say so before it's gone: nobody gives change.
+    if (!waitingOwl && need > 0 && giving.some((id) => given - valueOf(state, id) >= need)) text += ` That's ${given - need} more than you owe: tap a stall to keep it.`;
     groups = [];
     if (!waitingOwl) {
       if (need > 0 && all.length) groups.push({
@@ -333,8 +340,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   // ---- otherwise: whose turn is it, and what now ------------------------------------------
   const idle = !title;
   if (picked.toss) {
-    title = `Your hand holds ${HAND_LIMIT}`;
-    text = `Pick ${mustToss} card${mustToss === 1 ? "" : "s"} to toss (${picked.toss.length}/${mustToss}).`;
+    title = `Too many cards: toss ${mustToss}`;
+    text = `You can keep ${HAND_LIMIT}. Tap ${mustToss === 1 ? "the card" : `${mustToss} cards`} to toss (${picked.toss.length}/${mustToss}).`;
     groups = [{ choices: [
       ...(picked.toss.length === mustToss ? [{ key: "toss", tone: "primary" as const, label: "Toss and end turn", run: endTurn }] : []),
       { key: "back", label: "Back", run: clear },
@@ -353,8 +360,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       if (state.draw.length || state.discard.length) groups = [{ choices: [{ key: "draw", tone: "primary", label: `Draw ${state.toTake} from the deck`, run: takeDeck }] }];
     } else {
       title = state.actions > 0 ? "Tap a card to play it" : "No actions left";
-      text = state.actions > 0 ? (!state.lanes[me].length ? "Open stalls of one trade to fill a lane. Full lanes light up." : state.window.some(canBuy) ? "Or buy one from the window with your coins." : "") : mustToss ? `Your hand holds ${HAND_LIMIT}: toss ${mustToss}.` : "You can still move your carts.";
-      groups = [{ choices: [{ key: "end", tone: state.actions > 0 ? undefined : "primary", label: "End turn", run: endTurn }] }];
+      text = state.actions > 0 ? (!state.lanes[me].length ? "Open stalls of one trade to fill a lane. Full lanes light up." : state.window.some(canBuy) ? "Or buy one from the window with your coins." : "") : mustToss ? `You can keep ${HAND_LIMIT} cards: toss ${mustToss} to end your turn.` : "You can still move your carts.";
+      groups = [{ choices: [{ key: "end", tone: state.actions > 0 ? undefined : "primary", label: mustToss ? `Toss ${mustToss} and end turn` : "End turn", run: endTurn }] }];
     }
   }
 
@@ -391,7 +398,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
 
   // A little buzz on phones when the table is waiting for me.
   const nudge = asked ? `ask${ask!.n}` : free && state.toTake > 0 ? `turn${state.night}` : null;
-  useEffect(() => { if (nudge && "vibrate" in navigator) navigator.vibrate?.(nudge.startsWith("ask") ? [40, 60, 40] : 40); }, [nudge]);
+  useEffect(() => { if (nudge && "vibrate" in navigator && navigator.userActivation?.hasBeenActive !== false) navigator.vibrate?.(nudge.startsWith("ask") ? [40, 60, 40] : 40); }, [nudge]);
 
   // Bring the window into view when it's my turn to take cards.
   const sky = useRef<HTMLDivElement>(null);
@@ -446,7 +453,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
                 <button key={id} type="button" disabled={!f || !(taking || buy)} onClick={() => (taking ? sendMove({ t: "take", from: id }) : setPicked({ buy: buying === id ? null : id }))}
                   aria-label={f ? `${taking ? "Take" : buy ? "Buy" : "In the window:"} ${CARDS[f].name}` : "Face-down card"}
                   className={`relative w-[4.4rem] self-start text-ink disabled:cursor-default sm:w-20 ${taking && f ? "ss-pick" : ""} ${buying === id ? "-translate-y-1" : ""}`}>
-                  {buy && <span className="absolute -bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-ink bg-butter px-1.5 text-[0.65rem] font-extrabold">Buy {buyPrice(CARDS[f])}<Coin size={10} /></span>}
+                  {/* Too dear right now? Still show the price, faded, so it's clear why it can't be bought. */}
+                  {f && (buy || (acting && state.actions > 0 && !picked.toss)) && <span title={buy ? undefined : `Costs ${buyPrice(CARDS[f])} coins`} className={`absolute -bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded-full border-2 px-1.5 text-[0.65rem] font-extrabold ${buy ? "border-ink bg-butter" : "border-ink/40 bg-paper/80 text-ink-soft"}`}>{buy ? "Buy " : ""}{buyPrice(CARDS[f])}<Coin size={10} /></span>}
                   <div key={f} className="cm-flip">{f ? <BigCard face={f} /> : <Back />}</div>
                 </button>
               );
@@ -499,7 +507,10 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {/* Stays in reach at the bottom. On a phone held sideways there is no room for that, so it goes on top and scrolls along. */}
       <div className="card sticky bottom-0 z-20 flex flex-col gap-2 rounded-b-none [@media(max-height:500px)]:static [@media(max-height:500px)]:-order-1 [@media(max-height:500px)]:rounded-b-[var(--radius-chunk)] px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 sm:px-3" style={asked ? { background: "#ffe3e0" } : undefined}>
         {asked && ask && state.rules.reply > 0 && asked.owl === null && (
-          <div className="h-1.5 overflow-hidden rounded-full bg-line" aria-hidden><div key={ask.n} className="ss-clock h-full bg-berry" style={{ animationDuration: `${state.rules.reply}s` }} /></div>
+          <div className="flex items-center gap-2">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-line" aria-hidden><div key={ask.n} className="ss-clock h-full bg-berry" style={{ animationDuration: `${state.rules.reply}s` }} /></div>
+            <Countdown key={ask.n} secs={state.rules.reply} />
+          </div>
         )}
         <div className="flex max-h-[48dvh] bg-inherit [@media(max-height:500px)]:max-h-none flex-col gap-1.5 overflow-y-auto px-1">
           <div className="flex items-center gap-2">
@@ -537,6 +548,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
                           className={`block w-[4.1rem] transition-transform duration-150 sm:w-20 ${up ? "-translate-y-2.5 drop-shadow-[0_4px_0_#3d2c3e66]" : "hover:-translate-y-1"} ${picked.toss?.includes(id) ? "opacity-60" : ""}`}>
                           {f ? <BigCard face={f} /> : <Back />}
                         </button>
+                        {picked.toss?.includes(id) && <span aria-hidden className="pointer-events-none absolute left-1/2 top-1/3 -translate-x-1/2 -rotate-12 rounded-md border-2 border-ink bg-berry px-1.5 font-display text-xs font-bold text-white shadow-[0_2px_0_var(--color-ink)]">Toss</span>}
                       </div>
                     </div>
                   );
@@ -551,6 +563,17 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {peek !== null && <Peek state={state} seat={peek} title={`${plain(peek)}'s street`} onClose={() => setPeek(null)} />}
     </div>
   );
+}
+
+/** Seconds left to answer, counted on this device (the dealer's clock decides, a moment later). */
+function Countdown({ secs }: { secs: number }) {
+  const [left, setLeft] = useState(secs);
+  useEffect(() => {
+    const end = Date.now() + secs * 1000;
+    const id = setInterval(() => setLeft(Math.max(0, Math.ceil((end - Date.now()) / 1000))), 250);
+    return () => clearInterval(id);
+  }, [secs]);
+  return <span className={`shrink-0 text-xs font-extrabold tabular-nums ${left <= 5 ? "text-berry" : "text-ink-soft"}`}>{left ? `${left}s to answer` : "Time's up…"}</span>;
 }
 
 /** Coins, with what just changed floating up from them. */

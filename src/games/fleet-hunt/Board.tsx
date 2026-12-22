@@ -653,7 +653,9 @@ function FleetHuntBoard({ state, settings, seats: humanSeats, mySeat, seed, send
     key: `m${i}`, ship: s, color: hex[me],
     tone: shipCells(s).every(([x, y]) => myHits.has(`${x},${y}`)) ? "sunk" : "afloat",
   }));
-  const preview = myTurn && hover && canTarget(hover[0], hover[1]) && !liveAim ? { x: hover[0], y: hover[1], kind: effMode } : null;
+  // Aimed sonar (touch) still shows the 3×3 it will count.
+  const preview = myTurn && liveAim && effMode === "sonar" ? { x: liveAim.x, y: liveAim.y, kind: effMode }
+    : myTurn && hover && canTarget(hover[0], hover[1]) && !liveAim ? { x: hover[0], y: hover[1], kind: effMode } : null;
 
   const modeToggle: ReactNode = (
     <div className="flex items-center gap-1 rounded-xl border-2 border-ink bg-cream p-0.5" role="radiogroup" aria-label="Action">
