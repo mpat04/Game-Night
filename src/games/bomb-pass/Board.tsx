@@ -239,7 +239,9 @@ function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
 
   const wrong = (msg: string) => {
     setErr((e) => ({ msg, n: (e?.n ?? 0) + 1 }));
-    inputRef.current?.focus();
+    // Keep the word to fix a typo, but selected, so just typing a new one replaces it.
+    // (The form remounts to replay the shake, so look the input up after that render.)
+    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); });
   };
 
   const submit = (raw = text) => {
