@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Sprite } from "@/components/Sprite";
 import type { BoardProps, Seat } from "../types";
 import { faceLabel, rankOf, SUIT_NAME, SUIT_SYMBOL, SUITS, type Face } from "../shared/cards/deck";
 import { CardBack, CardFace, CardHole } from "../shared/cards/art";
@@ -79,7 +80,7 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   }, [over, deck, dealerId, onSignal, sendSignal]);
 
   const botToMove = play && !state.pending && isBot(state.players[state.turn]) && !state.out[state.turn];
-  useAfter(deck && botToMove ? `bot:${moveCount}` : null, 900, () => {
+  useAfter(deck && botToMove ? `bot:${moveCount}` : null, 1100, () => {
     if (!deck || !botToMove) return;
     const seat = state.turn;
     const m = botTurn(state, seat, (id) => deck.faceOf(id, state));
@@ -134,7 +135,11 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (state.owe > 0) return state.rules.stack && anyPlayable ? `Draw ${state.owe}, or stack a 2 to pass it on.` : `You have to draw ${state.owe}.`;
     if (restricted) return anyPlayable ? "You drew a playable card. Play it, or pass." : "No luck. Pass.";
     if (state.drew !== null && state.rules.draw === "until") return anyPlayable ? "Now you can play." : canDraw ? "Still nothing. Keep drawing." : "The deck is empty. Pass.";
-    return anyPlayable ? `Your turn: play ${state.suit ? SUIT_NAME[state.suit].toLowerCase() : ""}${topFace ? ` or ${/^(A|8)/.test(rankOf(topFace)) ? "an" : "a"} ${rankOf(topFace)}` : ""}, or an 8.` : "Nothing to play. Draw a card.";
+    if (!anyPlayable) return "Nothing to play. Draw a card.";
+    const rank = topFace ? rankOf(topFace) : null;
+    const suitText = state.suit ? SUIT_NAME[state.suit].toLowerCase() : "";
+    if (!rank || rank === "8") return `Your turn: play ${suitText || "a card"} or an 8.`;
+    return `Your turn: play ${suitText} or ${rank === "A" ? "an" : "a"} ${rank}, or an 8.`;
   })();
 
   const buttons: React.ReactNode[] = [];
@@ -204,6 +209,11 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     </>
   );
 
+  // A short "what just happened" line on the table (the full log sits below the hand).
+  const recapKey = state.log.length ? state.log[state.log.length - 1].n : 0;
+  const recapLine = play && state.log.length ? recap(state.log, name, state) : null;
+  const waitingOn = play && !dealerAway && state.turn !== me ? state.turn : null;
+
   return (
     <div className="flex flex-col gap-3">
       <CardMotion />
@@ -240,7 +250,13 @@ function EightsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
             {state.owe > 0 && <Tag tone="berry">+{state.owe} waiting</Tag>}
           </div>
         </div>
-        <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{prompt}</p>
+        {recapLine && (
+          <p key={recapKey} className="toast-in max-w-xl rounded-full bg-paper/80 px-3 py-0.5 text-center text-sm font-semibold text-ink-soft">{recapLine}</p>
+        )}
+        <p className="flex min-h-[2.5rem] max-w-xl items-center justify-center gap-1.5 text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">
+          {waitingOn !== null && <Sprite sprite={seats[waitingOn].sprite} color={seats[waitingOn].color} size={24} bounce className="shrink-0" />}
+          <span>{prompt}</span>
+        </p>
         {choosing !== null && (
           <div className="flex gap-2">
             {SUITS.map((s) => (
@@ -295,6 +311,17 @@ function sortKey(face: Face | null) {
   const order = ["A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K"];
   const suit = SUITS.indexOf(face.slice(-1) as (typeof SUITS)[number]);
   return suit * 20 + order.indexOf(rankOf(face));
+}
+
+/** The latest event, joined with the one before it when they belong together ("Pip drew, then played 5♥"). */
+function recap(log: State["log"], name: (s: number) => string, s: State): string | null {
+  const e = log[log.length - 1];
+  const prev = log[log.length - 2];
+  if (e.k === "start") return null;
+  const linked = prev && prev.n === e.n - 1;
+  if (linked && (e.k === "skip" || e.k === "reverse") && prev.k === "play") return `${describe(prev, name, s)} ${describe(e, name, s)}`;
+  if (linked && e.k === "play" && prev.k === "draw" && !prev.forced && prev.by === e.by) return `${name(e.by)} drew, then ${describe(e, name, s).slice(name(e.by).length + 1)}`;
+  return describe(e, name, s);
 }
 
 function describe(e: Ev, name: (s: number) => string, s: State): string {
