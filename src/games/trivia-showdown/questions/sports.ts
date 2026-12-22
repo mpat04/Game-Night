@@ -8,7 +8,7 @@ export const sports: Bank = {
     ["In which sport do you use a shuttlecock?", "Badminton", "Squash", "Table tennis", "Cricket"],
     ["What is the name of the plumber hero with a red cap in Nintendo games?", "Mario", "Link", "Sonic", "Kirby"],
     ["Which chess piece can only move diagonally?", "Bishop", "Rook", "Knight", "King"],
-    ["How many points is a touchdown worth before the extra point?", "6", "3", "7", "5"],
+    ["In American football, how many points is a touchdown worth before the extra point?", "6", "3", "7", "5"],
     ["What sport is played at Wimbledon?", "Tennis", "Golf", "Cricket", "Polo"],
     ["What is it called when a bowler knocks down all ten pins with the first ball?", "Strike", "Spare", "Turkey", "Gutter"],
     ["In which sport would you perform a butterfly stroke?", "Swimming", "Rowing", "Golf", "Archery"],
@@ -64,7 +64,7 @@ export const sports: Bank = {
     ["Which martial art's name means \"gentle way\" in Japanese?", "Judo", "Karate", "Aikido", "Kendo"],
     ["What was Mario called in the original Donkey Kong arcade game?", "Jumpman", "Plumber Joe", "Luigi", "Stanley"],
     ["The Ashes is a contest between England and which country?", "Australia", "India", "South Africa", "New Zealand"],
-    ["Which murder victim do players investigate in the US version of Clue?", "Mr. Boddy", "Colonel Mustard", "Professor Plum", "Mr. Green"],
+    ["Who is the murder victim in the classic US version of Clue?", "Mr. Boddy", "Colonel Mustard", "Professor Plum", "Mr. Green"],
     ["What are the three weapons in fencing?", "Foil, épée and sabre", "Foil, rapier and sabre", "Épée, dagger and foil", "Sabre, katana and épée"],
   ],
 };
