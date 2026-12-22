@@ -443,9 +443,13 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   } else if (!outcome && (myRec || firstOut)) {
     status = <span>{myRec?.kind === "finish" ? `You made it in ${fmtTime(myRec.ms)}!` : firstOut ? `${firstOut.nickname} escaped first!` : "Time's up!"} Settling the result…</span>;
   } else if (outcome) {
+    const winnerSeat = seats.find((x) => x.playerId === outcome.winner);
+    const winnerRec = outcome.winner ? state.recs[outcome.winner] : undefined;
     status = (
       <span>
-        {myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}` : "Round over"}
+        {myRec?.kind === "finish" ? `You escaped in ${fmtTime(myRec.ms)}`
+          : winnerRec?.kind === "finish" && winnerSeat ? `${winnerSeat.nickname} escaped in ${fmtTime(winnerRec.ms)}`
+            : limitMs ? "Time's up!" : "Round over"}
         {newBest ? " · New best!" : solo && best !== null ? ` · Best ${fmtTime(best)}` : ""}
       </span>
     );
