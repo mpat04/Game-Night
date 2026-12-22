@@ -164,9 +164,10 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
           </div>
         ) : iHold && !paused ? (
           <HolderPanel key={passKey} state={state} prompt={prompt} seats={seats} myId={myId} onPass={pass}
-            hot={tension !== null && tension <= 3_000} />
+            hot={tension !== null && tension <= 3_000} speed={speed} sparks={sparks} />
         ) : (
-          <WatchPanel state={state} prompt={prompt} holder={holder} myId={myId} ready={ready} paused={paused} />
+          <WatchPanel state={state} prompt={prompt} holder={holder} myId={myId} ready={ready} paused={paused}
+            count={paused ? Math.ceil((at - now) / 1000) : 0} playing={playing} />
         )}
         {visibleFuse && !outcome && (
           <FuseBar frac={paused ? state.left / state.fuseMs : leftNow / state.fuseMs} />
@@ -207,12 +208,14 @@ function PromptText({ prompt, big }: { prompt: Prompt; big?: boolean }) {
   );
 }
 
-function WatchPanel({ state, prompt, holder, myId, ready, paused }: {
-  state: State; prompt: Prompt; holder: Seat; myId: string; ready: boolean; paused: boolean;
+function WatchPanel({ state, prompt, holder, myId, ready, paused, count, playing }: {
+  state: State; prompt: Prompt; holder: Seat; myId: string; ready: boolean; paused: boolean; count: number; playing: boolean;
 }) {
   const hex = getColor(holder.color).hex;
   const lp = state.lastPass && state.lastPass.bomb === state.bomb ? state.lastPass : null;
   const isMe = holder.playerId === myId;
+  // Pass to next: warn whoever gets it after this holder.
+  const meNext = playing && !paused && !isMe && state.passMode === "next" && state.lives[myId] > 0 && nextAlive(state, holder.playerId) === myId;
   return (
     <div className="card flex flex-col items-center gap-2 p-4 text-center" style={{ background: `color-mix(in srgb, ${hex} 18%, var(--color-paper))` }}>
       <div className="flex items-center gap-2 font-display text-lg font-semibold">
@@ -223,7 +226,15 @@ function WatchPanel({ state, prompt, holder, myId, ready, paused }: {
             ? <>Next bomb goes to {isMe ? "you" : holder.nickname}…</>
             : <>{holder.nickname} has the bomb!</>}
       </div>
+      {paused && count > 0 && (
+        <b key={count} className="bp-boom grid size-14 place-items-center rounded-full border-[3px] border-ink bg-paper font-display text-3xl tabular-nums" aria-live="polite">
+          {count}
+        </b>
+      )}
       {!paused && <PromptText prompt={prompt} />}
+      {meNext && (
+        <p className="bp-chip rounded-xl border-2 border-ink bg-butter px-3 py-1 font-display font-semibold">You&apos;re next. Be ready!</p>
+      )}
       {lp && !paused && (
         <p key={`${lp.bomb}:${state.passes}`} className="bp-chip text-sm font-semibold text-ink-soft">
           {lp.from === myId ? "You passed with" : "Last pass:"} <b className="rounded-md bg-mintbg px-1.5 text-ink">{lp.answer.toUpperCase()}</b> ✓
@@ -233,8 +244,9 @@ function WatchPanel({ state, prompt, holder, myId, ready, paused }: {
   );
 }
 
-function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
+function HolderPanel({ state, prompt, seats, myId, onPass, hot, speed, sparks }: {
   state: State; prompt: Prompt; seats: Seat[]; myId: string; onPass: (to: string, answer: string) => void; hot: boolean;
+  speed: number; sparks: boolean;
 }) {
   const words = useWords();
   const [text, setText] = useState("");
@@ -286,7 +298,11 @@ function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
   return (
     <div className={`card flex flex-col gap-2.5 p-3 sm:gap-3 sm:p-4 ${hot ? "bp-hot" : ""}`} style={{ background: `color-mix(in srgb, #f25f7a ${hot ? 26 : 14}%, var(--color-paper))` }}>
       <div className="flex items-center justify-between gap-2">
-        <span className={`rounded-full border-2 border-ink bg-berry px-2.5 py-0.5 font-display text-sm font-bold text-white ${hot ? "bp-jitter" : ""}`}>You have the bomb!</span>
+        <span className="flex items-center gap-1.5">
+          {/* The ring sits below the fold once a phone keyboard is up: keep the ticking bomb in view. */}
+          <BombIcon size={30} speed={speed} sparks={sparks} />
+          <span className={`rounded-full border-2 border-ink bg-berry px-2.5 py-0.5 font-display text-sm font-bold text-white ${hot ? "bp-jitter" : ""}`}>You have the bomb!</span>
+        </span>
         {prompt.kind === "letters" && <span className="text-xs font-bold text-ink-soft">3+ letters, no repeats</span>}
       </div>
       <div className="text-center"><PromptText prompt={prompt} big /></div>
