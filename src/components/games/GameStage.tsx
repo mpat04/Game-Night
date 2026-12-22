@@ -161,11 +161,28 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
   const [arm, setArm] = useState<string | null>(null);
   const box = useRef<HTMLDivElement>(null);
   const armedAt = useRef(0);
+  const toggle = useRef<HTMLButtonElement>(null);
+  /** Up/Down walk the menu items, wrapping around. */
+  function arrows(e: React.KeyboardEvent) {
+    const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const list = [...(box.current?.querySelectorAll<HTMLElement>("[role=menuitem]") ?? [])];
+    const at = list.indexOf(document.activeElement as HTMLElement);
+    list[(at + step + list.length) % list.length]?.focus();
+  }
 
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node)) { setOpen(false); setArm(null); } };
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); setArm(null); } };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setOpen(false); setArm(null);
+      // Keyboard users go back to the toggle rather than being dropped on <body>.
+      if (box.current?.contains(document.activeElement)) toggle.current?.focus();
+    };
+    // Opened from the keyboard: land on the first item.
+    if (toggle.current?.matches(":focus-visible")) box.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus();
     document.addEventListener("pointerdown", away);
     window.addEventListener("keydown", esc);
     return () => { document.removeEventListener("pointerdown", away); window.removeEventListener("keydown", esc); };
@@ -184,6 +201,7 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
   return (
     <div ref={box} className="relative shrink-0">
       <button
+        ref={toggle}
         className="btn btn-secondary btn-small min-h-11"
         onClick={() => { setOpen((o) => !o); setArm(null); }}
         aria-expanded={open}
@@ -192,7 +210,7 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
         {isHost ? <><span aria-hidden>👑</span> Host</> : "Menu"} <span aria-hidden className={`transition-transform ${open ? "rotate-180" : ""}`}>▾</span>
       </button>
       {open && (
-        <div className="card menu-in absolute right-0 top-14 z-30 flex w-60 flex-col gap-1 p-2" role="menu">
+        <div className="card menu-in absolute right-0 top-14 z-30 flex w-60 flex-col gap-1 p-2" role="menu" onKeyDown={arrows}>
           {items.map((it) => {
             const armed = arm === it.label;
             return (
@@ -200,7 +218,7 @@ function StageMenu({ isHost, onRestart, onChangeGame, onEnd, onLeave }: {
                 key={it.label}
                 role="menuitem"
                 className={`min-h-11 rounded-lg px-3 py-2 text-left font-display font-semibold transition-colors ${
-                  armed ? "bg-berry text-white" : it.danger ? "text-berry-dark hover:bg-butter" : "hover:bg-butter"
+                  armed ? "bg-berry-deep text-white" : it.danger ? "text-berry-dark hover:bg-butter" : "hover:bg-butter"
                 }`}
                 onClick={() => {
                   if (it.confirm && !armed) { setArm(it.label); armedAt.current = performance.now(); return; }
