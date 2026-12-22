@@ -416,7 +416,15 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const needHand = !amOut && me !== null && ((state.phase === "setup" && !state.ready[me]) || myTurn || !!giving);
   useEffect(() => {
     if (!needHand) return;
-    const t = setTimeout(() => handRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }), 350);
+    const t = setTimeout(() => {
+      const el = handRef.current;
+      if (!el) return;
+      // Only scroll when most of the hand is out of sight: a nearly-visible hand shouldn't push the header away.
+      const r = el.getBoundingClientRect();
+      const seen = Math.min(r.bottom, window.innerHeight) - Math.max(r.top, 0);
+      if (seen >= Math.min(r.height, window.innerHeight) * 0.75) return;
+      el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    }, 350);
     return () => clearTimeout(t);
   }, [needHand]);
 
@@ -424,6 +432,11 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const banner = useCambioBanner(state, name);
 
   const ranked = over ? standings(state) : [];
+  // A short "what just happened" line on the table, so nobody has to scroll down to the log.
+  const prompted = last?.k === "draw" && last.from === "deck" && state.step === "drawn" && last.by === state.turn;
+  const recapLine = last && !prompted && state.phase !== "setup" ? recap(state.log, name) : null;
+  // Whose move we're waiting on, shown as their sprite beside the prompt.
+  const waitingOn = !play || dealerAway ? null : state.give ? (state.give.by === me ? null : state.give.by) : state.pending?.kind === "stick" ? state.pending.by : myTurn || stickMode ? null : state.turn;
 
   return (
     <div ref={rootRef} className="flex flex-col gap-3">
@@ -431,17 +444,24 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {banner}
 
       {/* Other players */}
-      <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>{order.map(seatBox)}</div>
+      <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-3 sm:grid-cols-4" : order.length >= 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>{order.map(seatBox)}</div>
 
+      <div className={`grid gap-3 ${me !== null ? "lg:grid-cols-2" : ""}`}>
       {/* Table */}
-      <div className="card relative flex flex-col items-center gap-3 bg-mintbg/60 px-3 py-4">
+      <div className="card relative flex flex-col items-center justify-center gap-2 bg-mintbg/60 px-3 py-3 sm:gap-3 sm:py-4">
         {turnsLeft !== null && state.caller !== null && (
           <div className="pop-in rounded-full border-2 border-ink bg-berry px-3 py-0.5 text-xs font-extrabold text-white sm:absolute sm:left-3 sm:top-3">
             Final round · {turnsLeft} turn{turnsLeft === 1 ? "" : "s"} left
           </div>
         )}
         {pile}
-        <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{prompt}</p>
+        {recapLine && (
+          <p key={last!.n} className="toast-in max-w-xl rounded-full bg-paper/80 px-3 py-0.5 text-center text-sm font-semibold text-ink-soft">{recapLine}</p>
+        )}
+        <p className="flex min-h-[2.5rem] max-w-xl items-center justify-center gap-1.5 text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">
+          {waitingOn !== null && <Sprite sprite={seats[waitingOn].sprite} color={seats[waitingOn].color} size={24} bounce className="shrink-0" />}
+          <span>{prompt}</span>
+        </p>
         {buttons.length > 0 && <div className="flex flex-wrap items-center justify-center gap-2">{buttons}</div>}
       </div>
 
@@ -453,6 +473,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           {!over && <p className="text-center text-xs font-semibold text-ink-soft">Top row: far cards · Bottom row: the two you peeked at the start{state.hands[me].length > HAND ? " · Extras: penalty cards" : ""}</p>}
         </div>
       )}
+      </div>
 
       {over && ranked.length > 0 && (
         <div className="card flex flex-col gap-1.5 p-3">
@@ -643,7 +664,7 @@ function describe(e: Ev, name: (s: number) => string): string {
   const their = (seat: number) => (name(seat) === "You" ? "your" : `${name(seat)}'s`);
   switch (e.k) {
     case "draw": return e.from === "deck" ? `${who} drew a card.` : `${who} took ${faceLabel(e.face!)} from the discards.`;
-    case "swap": return `${who} swapped a card into slot ${e.slot + 1}.`;
+    case "swap": return `${who} swapped ${e.face ? faceLabel(e.face) : "a card"} into ${SPOTS[e.slot] ? `the ${SPOTS[e.slot]} spot` : "a penalty spot"}.`;
     case "discard": return `${faceLabel(e.face)} hit the discard pile.`;
     case "power":
       if (e.power === "peek") return `${who} peeked at one of ${their(e.by)} cards.`;
@@ -664,6 +685,23 @@ function describe(e: Ev, name: (s: number) => string): string {
     case "reshuffle": return "The discards were shuffled into a new deck.";
     case "final": return e.why === "deck" ? "The deck ran out. Count them up!" : e.why === "alone" ? "Not enough players left. Count them up!" : "Final turns done. Count them up!";
   }
+}
+
+const SPOTS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+/** The latest event, folding "drew/swapped" + "discarded" into one line. */
+function recap(log: State["log"], name: (s: number) => string): string {
+  const e = log[log.length - 1];
+  const prev = log[log.length - 2];
+  if (e.k === "discard" && prev && prev.n === e.n - 1 && "by" in prev && prev.by === e.by) {
+    const who = name(e.by);
+    if (prev.k === "swap") {
+      const spot = SPOTS[prev.slot] ? `${who === "You" ? "your" : "their"} ${SPOTS[prev.slot]} card` : "a penalty spot";
+      return `${who} put ${prev.face ? faceLabel(prev.face) : "the drawn card"} in ${spot} and threw out ${faceLabel(e.face)}.`;
+    }
+    if (prev.k === "draw" && prev.from === "deck") return `${who} drew ${faceLabel(e.face)} and threw it away.`;
+  }
+  return describe(e, name);
 }
 
 /** "a 7", "an 8", "an A", "a Joker". */
