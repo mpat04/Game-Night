@@ -20,7 +20,7 @@ export const history: Bank = {
     ["Which brothers are credited with the first powered airplane flight?", "The Wright brothers", "The Grimm brothers", "The Marx brothers", "The Lumière brothers"],
     ["In which country did the Renaissance begin?", "Italy", "Germany", "Russia", "Norway"],
     ["Which country was led by Napoleon Bonaparte?", "France", "Spain", "Austria", "Portugal"],
-    ["What year did the Declaration of Independence get adopted?", "1776", "1492", "1812", "1865"],
+    ["In what year was the US Declaration of Independence adopted?", "1776", "1492", "1812", "1865"],
     ["Which famous Italian explorer traveled to China in the 1200s?", "Marco Polo", "Ferdinand Magellan", "Vasco da Gama", "James Cook"],
   ],
   medium: [
@@ -48,7 +48,7 @@ export const history: Bank = {
   hard: [
     ["In which year did the Battle of Hastings take place?", "1066", "1016", "1215", "1415"],
     ["Which treaty formally ended World War I between Germany and the Allies?", "Treaty of Versailles", "Treaty of Tordesillas", "Treaty of Utrecht", "Treaty of Ghent"],
-    ["Which country was the first to give all women the national vote, in 1893?", "New Zealand", "Finland", "United States", "Switzerland"],
+    ["Which was the first self-governing country to give women the vote in national elections, in 1893?", "New Zealand", "Finland", "United States", "Switzerland"],
     ["Which queen was the last active ruler of ancient Egypt before Rome took over?", "Cleopatra VII", "Nefertiti", "Hatshepsut", "Nefertari"],
     ["What was the first permanent English settlement in North America?", "Jamestown", "Plymouth", "Roanoke", "Boston"],
     ["The Hundred Years' War was fought mainly between England and which country?", "France", "Spain", "Scotland", "Portugal"],
