@@ -92,6 +92,8 @@ export function outcome(state: State): Outcome | null {
     return { winner: e.why === "time" ? state.players[0] : null, headline: `Length ${e.lengths[0]}!`, reason: e.reason };
   }
   if (isBotId(e.winner)) return { winner: e.winner, headline: `${botName(e.winner)} wins!`, reason: e.reason };
+  // Every player crashed and the bots tied: that's still a loss for the people, not a draw.
+  if (e.why === "bots" && !e.winner) return { winner: null, headline: "The bots win!", reason: e.reason };
   if (solo && e.winner === state.players[0]) return { winner: e.winner, headline: "You outlasted the bots!", reason: e.reason };
   return { winner: e.winner, reason: e.reason };
 }

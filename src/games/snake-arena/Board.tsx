@@ -7,7 +7,7 @@ import { refereeOf } from "../shared/referee";
 import type { BoardProps, Seats } from "../types";
 import {
   BOT_COLOR_ORDER, BOT_NAMES, DX, DY, SNAPSHOT_EVERY, configOf, decodeSim, encodeSim, finished, initSim, result, snakeIds, step,
-  type Cfg, type Dir, type Move, type Sim, type Snap, type State, type Turn,
+  type Dir, type Move, type Sim, type Snap, type State, type Turn,
 } from "./logic";
 
 const MAX_PREDICT = 6; // ticks we run ahead of the last snapshot before waiting
@@ -16,6 +16,8 @@ const RESEND_TICKS = 4;
 const LEFT_MS = 5000;
 const END_PAUSE_MS = 650;
 const INK = "#3d2c3e";
+/** The touch pad's size in px (three 4rem rows/columns with 0.375rem gaps). */
+const PAD_H = 204, PAD_W = 204;
 
 type TurnSig = { k: "t"; q: [number, number][] };
 type Saved = { sim: Snap; seq: number };
@@ -266,6 +268,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     flushTurns(performance.now());
   }, [mySeat, myId, flushTurns]);
 
+  // On a tall phone screen the arena may be drawn turned a quarter clockwise (see sizing below),
+  // so arrows, swipes and the pad are read as screen directions and turned back here.
+  const rotRef = useRef(false);
+  const steer = useCallback((screen: Dir) => turn(rotRef.current ? (((screen + 3) % 4) as Dir) : screen), [turn]);
+
   useEffect(() => {
     if (!playing) return;
     const down = (e: KeyboardEvent) => {
@@ -274,11 +281,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       const d = KEYS[e.key];
       if (d === undefined) return;
       e.preventDefault();
-      if (!e.repeat) turn(d);
+      if (!e.repeat) steer(d);
     };
     window.addEventListener("keydown", down);
     return () => window.removeEventListener("keydown", down);
-  }, [playing, turn]);
+  }, [playing, steer]);
 
   const myAlive = mySeat !== null && hud.alive[mySeat];
 
@@ -312,26 +319,43 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     if (!s || s.id !== e.pointerId) return;
     const dx = e.clientX - s.x, dy = e.clientY - s.y;
     if (Math.hypot(dx, dy) < 16) return;
-    turn(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0);
+    steer(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 1 : 3) : dy > 0 ? 2 : 0);
     swipeFrom.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
   };
   const onPointerUp = () => { swipeFrom.current = null; };
 
   // ---- sizing ------------------------------------------------------------------
+  const rootRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const [cell, setCell] = useState(12);
-  const [pad, setPad] = useState(false);
+  const [rot, setRot] = useState(false);
+  /** The touch pad: under the arena, beside it (phone on its side), or none. */
+  const [pad, setPad] = useState<"below" | "side" | null>(null);
   const measure = useCallback(() => {
-    const el = wrapRef.current;
-    if (!el) return;
-    const showPad = playing && (window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640);
-    const top = el.getBoundingClientRect().top + window.scrollY;
-    const below = showPad ? 248 : 56;
-    const h = Math.max(180, window.innerHeight - top - below);
-    const w = el.clientWidth - 6;
-    setPad(showPad);
-    setCell(Math.max(6, Math.min(36, Math.floor(Math.min(w / cfg.cols, h / cfg.rows)))));
+    const el = wrapRef.current, root = rootRef.current;
+    if (!el || !root) return;
+    const phone = window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640;
+    const where = !playing || !phone ? null : window.innerWidth > window.innerHeight * 1.2 ? "side" : "below";
+    // On a phone the page scrolls so the board sits at the top (see below), so measure from there.
+    const top = phone ? el.getBoundingClientRect().top - root.getBoundingClientRect().top + 8 : el.getBoundingClientRect().top + window.scrollY;
+    const below = where === "below" ? PAD_H + 20 : phone ? 16 : 56;
+    const h = Math.max(160, window.innerHeight - top - below);
+    const w = el.clientWidth - 6 - (where === "side" ? PAD_W + 16 : 0);
+    const fit = (c: number, r: number) => Math.max(6, Math.min(36, Math.floor(Math.min(w / c, h / r))));
+    // A wide arena on a tall screen gets tiny cells: turn it a quarter if that makes them bigger.
+    const flat = fit(cfg.cols, cfg.rows), turned = phone ? fit(cfg.rows, cfg.cols) : 0;
+    setPad(where);
+    setRot(turned > flat);
+    rotRef.current = turned > flat;
+    setCell(Math.max(flat, turned));
   }, [playing, cfg]);
+  // Phones: bring the board to the top of the screen for the round (the lobby header can wait).
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root || !(window.matchMedia("(pointer: coarse)").matches || window.innerWidth < 640)) return;
+    const t = setTimeout(() => root.scrollIntoView({ block: "start", behavior: "smooth" }), 60);
+    return () => clearTimeout(t);
+  }, []);
   useLayoutEffect(() => {
     const el = wrapRef.current;
     if (!el) return;
@@ -345,7 +369,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
 
   // ---- drawing -------------------------------------------------------------------
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const W = cfg.cols * cell, H = cfg.rows * cell;
+  const vc = rot ? cfg.rows : cfg.cols, vr = rot ? cfg.cols : cfg.rows;
+  const W = vc * cell, H = vr * cell;
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -356,7 +381,10 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     if (!ctx) return;
     const font = getComputedStyle(canvas).fontFamily || "sans-serif";
     const colors = who.map((w) => w.hex);
-    const grid = gridCanvas(cfg, cell, dpr);
+    const grid = gridCanvas(vc, vr, cell, dpr);
+    // Game cell (x, y) → where it's drawn, and game direction → drawn direction.
+    const view = (x: number, y: number): [number, number] => (rot ? [cfg.rows - 1 - y, x] : [x, y]);
+    const vdir = (d: number) => (rot ? (d + 1) % 4 : d);
     const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let raf = 0;
     // Little effects: berries popping in, a sparkle when one is eaten, a burst when a snake crashes.
@@ -377,14 +405,15 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
           born.delete(f);
           if (calm || fresh) continue;
           const eater = sim.snakes.findIndex((s) => s.alive && s.body[0] === f);
-          if (eater >= 0) fx.push({ x: f % cfg.cols, y: Math.floor(f / cfg.cols), t: now, color: colors[eater], kind: "eat" });
+          if (eater >= 0) { const [x, y] = view(f % cfg.cols, Math.floor(f / cfg.cols)); fx.push({ x, y, t: now, color: colors[eater], kind: "eat" }); }
         }
         if (last && !fresh && !calm) {
           sim.snakes.forEach((s, i) => {
             if (s.alive || !last.snakes[i]?.alive) return;
             const h = s.body[0];
             // Right where it bonked: half a cell ahead of the head.
-            fx.push({ x: (h % cfg.cols) + DX[s.dir] * 0.5, y: Math.floor(h / cfg.cols) + DY[s.dir] * 0.5, t: now, color: colors[i], kind: "crash" });
+            const [x, y] = view((h % cfg.cols) + DX[s.dir] * 0.5, Math.floor(h / cfg.cols) + DY[s.dir] * 0.5);
+            fx.push({ x, y, t: now, color: colors[i], kind: "crash" });
           });
         }
       }
@@ -402,7 +431,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       ctx.clip();
       // Food: berries that bob a little.
       for (const f of sim.food) {
-        const x = (f % cfg.cols + 0.5) * cell, y = (Math.floor(f / cfg.cols) + 0.5) * cell;
+        const [fxc, fyc] = view(f % cfg.cols, Math.floor(f / cfg.cols));
+        const x = (fxc + 0.5) * cell, y = (fyc + 0.5) * cell;
         const bob = calm ? 0 : Math.sin(now / 260 + f) * cell * 0.04;
         const age = calm ? 1 : Math.min(1, (now - (born.get(f) ?? 0)) / 320);
         // Overshoot a little, then settle.
@@ -429,15 +459,15 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         const p = prev?.snakes[i];
         const pts = s.body.map((c, k) => {
           const x1 = c % cfg.cols, y1 = Math.floor(c / cfg.cols);
-          if (!s.alive || !p || !p.alive) return [x1, y1];
+          if (!s.alive || !p || !p.alive) return view(x1, y1);
           const pc = p.body[Math.min(k, p.body.length - 1)];
           const x0 = pc % cfg.cols, y0 = Math.floor(pc / cfg.cols);
-          return [x0 + wrapDelta(x1 - x0, cfg.cols) * alpha, y0 + wrapDelta(y1 - y0, cfg.rows) * alpha];
+          return view(x0 + wrapDelta(x1 - x0, cfg.cols) * alpha, y0 + wrapDelta(y1 - y0, cfg.rows) * alpha);
         });
         ctx.globalAlpha = Math.max(0, op);
-        drawSnake(ctx, pts, s.dir, colors[i], cell, i === mySeat, !s.alive, who[i].bot);
+        drawSnake(ctx, pts, vdir(s.dir), colors[i], cell, i === mySeat, !s.alive, who[i].bot);
         ctx.globalAlpha = 1;
-        if (s.alive) tags.push({ x: (pts[0][0] + 0.5) * cell, y: (pts[0][1] + 0.5) * cell, side: s.dir % 2 === 0, name: i === mySeat ? "You" : who[i].name, color: colors[i], me: i === mySeat });
+        if (s.alive) tags.push({ x: (pts[0][0] + 0.5) * cell, y: (pts[0][1] + 0.5) * cell, side: vdir(s.dir) % 2 === 0, name: i === mySeat ? "You" : who[i].name, color: colors[i], me: i === mySeat });
       }
       // Effects on top of the snakes.
       for (let k = fx.length - 1; k >= 0; k--) {
@@ -492,11 +522,13 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       }
       ctx.restore();
       ctx.font = `600 ${Math.max(10, Math.min(14, cell * 0.55))}px ${font}`;
-      for (const t of tags) drawTag(ctx, t, cell, W);
+      // Mine first, so it keeps its spot; the rest step aside instead of piling up.
+      const placed: Box[] = [];
+      for (const t of [...tags].sort((a, b) => Number(b.me) - Number(a.me))) drawTag(ctx, t, cell, W, H, placed);
     };
     raf = requestAnimationFrame(draw);
     return () => cancelAnimationFrame(raf);
-  }, [W, H, cell, cfg, who, mySeat, tickMs]);
+  }, [W, H, vc, vr, rot, cell, cfg, who, mySeat, tickMs]);
 
   // ---- HUD ------------------------------------------------------------------------
   const countdown = hud.tick < cfg.startTick ? Math.ceil((cfg.startTick - hud.tick) / cfg.tps) : 0;
@@ -515,7 +547,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
 
   return (
     // Swipes work anywhere on the board (arena, scoreboard, around the pad), not just on the grid.
-    <div className="flex flex-col items-center gap-2 select-none"
+    <div ref={rootRef} className="flex scroll-mt-2 flex-col items-center gap-2 select-none"
       style={{ touchAction: racing ? "none" : undefined }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -554,7 +586,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
         })}
       </div>
 
-      <div ref={wrapRef} className="flex w-full justify-center">
+      <div ref={wrapRef} className="flex w-full items-center justify-center gap-4">
         <div
           className="relative rounded-xl border-[3px] border-ink bg-paper"
           style={{
@@ -574,11 +606,12 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
               </div>
             </div>
           )}
-          {outcome && state.end && <Podium who={who} ranking={state.end.ranking} lengths={state.end.lengths} />}
+          {outcome && state.end && <Podium who={who} ranking={state.end.ranking} lengths={state.end.lengths} myId={myId} />}
         </div>
+        {pad === "side" && <DPad color={myHex} onPress={steer} disabled={!racing} />}
       </div>
 
-      {pad && <DPad color={myHex} onPress={turn} disabled={!racing} />}
+      {pad === "below" && <DPad color={myHex} onPress={steer} disabled={!racing} />}
       {playing && !pad && (
         <p className="text-sm font-semibold text-ink-soft">
           Arrow keys or WASD to turn{cfg.wrap ? " · the edges wrap around" : " · the walls are solid"}
@@ -589,7 +622,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
   );
 }
 
-function Podium({ who, ranking, lengths }: { who: Who[]; ranking: string[]; lengths: number[] }) {
+function Podium({ who, ranking, lengths, myId }: { who: Who[]; ranking: string[]; lengths: number[]; myId: string }) {
   return (
     <div className="pointer-events-none absolute right-2 top-2 flex flex-col gap-0.5 rounded-xl border-2 border-ink bg-paper/90 px-2 py-1 text-xs font-bold">
       {ranking.slice(0, 4).map((id, k) => {
@@ -600,7 +633,7 @@ function Podium({ who, ranking, lengths }: { who: Who[]; ranking: string[]; leng
           <span key={id} className="flex items-center gap-1">
             <span className="w-3 text-ink-soft">{k + 1}</span>
             {w.seat ? <Sprite sprite={w.seat.sprite} color={w.seat.color} size={16} /> : <BotFace color={w.hex} />}
-            <span className="max-w-[5rem] truncate">{w.name}</span>
+            <span className="max-w-[5rem] truncate">{w.id === myId ? "You" : w.name}</span>
             <span className="tabular-nums text-ink-soft">{lengths[i]}</span>
           </span>
         );
@@ -634,21 +667,21 @@ function wrapDelta(d: number, size: number) {
   return d;
 }
 
-function gridCanvas(cfg: Cfg, cell: number, dpr: number) {
+function gridCanvas(cols: number, rows: number, cell: number, dpr: number) {
   const c = document.createElement("canvas");
-  c.width = Math.round(cfg.cols * cell * dpr);
-  c.height = Math.round(cfg.rows * cell * dpr);
+  c.width = Math.round(cols * cell * dpr);
+  c.height = Math.round(rows * cell * dpr);
   const g = c.getContext("2d")!;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
   g.fillStyle = "#fffdf8";
-  g.fillRect(0, 0, cfg.cols * cell, cfg.rows * cell);
+  g.fillRect(0, 0, cols * cell, rows * cell);
   g.fillStyle = "#fbf1e3";
-  for (let y = 0; y < cfg.rows; y++) for (let x = (y & 1); x < cfg.cols; x += 2) g.fillRect(x * cell, y * cell, cell, cell);
+  for (let y = 0; y < rows; y++) for (let x = (y & 1); x < cols; x += 2) g.fillRect(x * cell, y * cell, cell, cell);
   g.strokeStyle = "#f1e2cf";
   g.lineWidth = 1;
   g.beginPath();
-  for (let x = 1; x < cfg.cols; x++) { g.moveTo(x * cell + 0.5, 0); g.lineTo(x * cell + 0.5, cfg.rows * cell); }
-  for (let y = 1; y < cfg.rows; y++) { g.moveTo(0, y * cell + 0.5); g.lineTo(cfg.cols * cell, y * cell + 0.5); }
+  for (let x = 1; x < cols; x++) { g.moveTo(x * cell + 0.5, 0); g.lineTo(x * cell + 0.5, rows * cell); }
+  for (let y = 1; y < rows; y++) { g.moveTo(0, y * cell + 0.5); g.lineTo(cols * cell, y * cell + 0.5); }
   g.stroke();
   return c;
 }
@@ -781,21 +814,34 @@ function drawSnake(ctx: CanvasRenderingContext2D, pts: number[][], dir: number, 
   }
 }
 
-/** Name pill next to a head: above it when moving sideways, beside it when moving up or down (so it never sits on the body). */
-function drawTag(ctx: CanvasRenderingContext2D, t: { x: number; y: number; side: boolean; name: string; color: string; me: boolean }, cell: number, W: number) {
+type Box = [number, number, number, number];
+const hits = (a: Box, b: Box) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+
+/** Name pill next to a head: above it when moving sideways, beside it when moving up or down (so it never
+ *  sits on the body). When that spot is taken by another pill (snakes bunched up), it tries the other spots. */
+function drawTag(ctx: CanvasRenderingContext2D, t: { x: number; y: number; side: boolean; name: string; color: string; me: boolean }, cell: number, W: number, H: number, placed: Box[]) {
   const name = t.name.length > 10 ? `${t.name.slice(0, 9)}…` : t.name;
   const tw = ctx.measureText(name).width + 10;
   const th = Math.max(14, Math.min(19, cell * 0.8));
-  let x: number, y: number;
-  if (t.side) {
-    x = t.x + cell * 0.6 + 2;
-    if (x + tw > W - 2) x = t.x - cell * 0.6 - 2 - tw;
-    y = t.y - th / 2;
-  } else {
-    x = Math.max(2, Math.min(W - tw - 2, t.x - tw / 2));
-    y = t.y - cell * 0.6 - th - 2;
-    if (y < 2) y = t.y + cell * 0.6 + 2;
+  const gap = cell * 0.6 + 2;
+  const right: Box = [t.x + gap, t.y - th / 2, tw, th];
+  const left: Box = [t.x - gap - tw, t.y - th / 2, tw, th];
+  const above: Box = [t.x - tw / 2, t.y - gap - th, tw, th];
+  const under: Box = [t.x - tw / 2, t.y + gap, tw, th];
+  const order = t.side ? [right, left, above, under] : [above, under, right, left];
+  const inside = (b: Box): Box => [Math.max(2, Math.min(W - b[2] - 2, b[0])), Math.max(2, Math.min(H - b[3] - 2, b[1])), b[2], b[3]];
+  const spots = order.map(inside);
+  let box = spots.find((b) => !placed.some((o) => hits(b, o)));
+  if (!box) {
+    // Everything's crowded: stack it just under whatever it bumps into.
+    box = spots[0];
+    for (let k = 0; k < 8 && placed.some((o) => hits(box!, o)); k++) {
+      const o = placed.find((q) => hits(box!, q))!;
+      box = inside([box[0], o[1] + o[3] + 1, tw, th]);
+    }
   }
+  placed.push(box);
+  const [x, y] = box;
   ctx.globalAlpha = 0.92;
   ctx.fillStyle = t.me ? lighten(t.color, 0.6) : "#fffdf8";
   ctx.strokeStyle = t.me ? INK : t.color;
@@ -817,7 +863,7 @@ function DPad({ color, onPress, disabled }: { color: string; onPress: (d: Dir) =
       key={d}
       aria-label={label}
       disabled={disabled}
-      className="grid h-[4.5rem] w-[4.5rem] place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
+      className="grid h-16 w-16 place-items-center rounded-2xl border-[3px] border-ink active:translate-y-[3px] disabled:opacity-50"
       style={{ gridArea: area, background: lighten(color, 0.6), boxShadow: "0 3px 0 var(--color-ink)", touchAction: "none" }}
       onPointerDown={(e) => { e.preventDefault(); e.stopPropagation(); onPress(d); }}
       onContextMenu={(e) => e.preventDefault()}
@@ -828,7 +874,7 @@ function DPad({ color, onPress, disabled }: { color: string; onPress: (d: Dir) =
     </button>
   );
   return (
-    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 4.5rem)" }}>
+    <div className="grid gap-1.5" style={{ gridTemplateAreas: `". u ." "l . r" ". d ."`, gridTemplateColumns: "repeat(3, 4rem)" }}>
       {btn(0, "Up", "u", 0)}
       {btn(3, "Left", "l", -90)}
       {btn(1, "Right", "r", 90)}
