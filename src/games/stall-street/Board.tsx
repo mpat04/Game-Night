@@ -250,6 +250,12 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     text = def.kind === "trick" ? TRICKS[def.trick].text : def.kind === "stall"
       ? `A ${TRADES[def.trade].name} stall. ${TRADES[def.trade].size} of them light the lane for ${TRADES[def.trade].lanterns} lantern${TRADES[def.trade].lanterns > 1 ? "s" : ""}.`
       : def.any ? "Fits any trade, but can't light a lane alone." : "Fits either trade.";
+    // Just looking (it's not my turn, or I'm out of actions): never hide the way onward.
+    groups = [{ choices: [
+      ...(free && state.toTake > 0 && (state.draw.length || state.discard.length) ? [{ key: "draw", tone: "primary" as const, label: `Draw ${state.toTake} from the deck`, run: takeDeck }] : []),
+      ...(acting ? [{ key: "end", tone: "primary" as const, label: "End turn", run: endTurn }] : []),
+      { key: "back", label: "Close", run: clear },
+    ] }];
   } else if (cart !== null && me !== null) {
     const d = cardOf(state, cart)!;
     const at = laneOfStall(state, me, cart)!;
