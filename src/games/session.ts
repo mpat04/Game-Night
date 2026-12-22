@@ -2,7 +2,46 @@ import type { Seat, Settings } from "./types";
 
 export type RoundResult = string | string[] | null;
 
-export type MoveEnvelope = { id: string; by: string; move: unknown };
+/**
+ * `seq` is a Lamport-style clock: one more than the highest `seq` the sender had
+ * seen. Moves made at the same moment on two devices share a `seq`; every device
+ * orders moves by (seq, id), so they all replay the same history whatever order
+ * the messages arrived in. Old clients send no `seq`; their moves just append.
+ */
+export type MoveEnvelope = { id: string; by: string; move: unknown; seq?: number };
+
+/** Does `a` come before `b` in the agreed move order? */
+export function movesBefore(a: MoveEnvelope, b: MoveEnvelope) {
+  if (a.seq === undefined || b.seq === undefined) return false;
+  return a.seq !== b.seq ? a.seq < b.seq : a.id < b.id;
+}
+
+/** Where `env` belongs in `moves` (kept in agreed order). */
+export function insertAt(moves: MoveEnvelope[], env: MoveEnvelope) {
+  let i = moves.length;
+  while (i > 0 && movesBefore(env, moves[i - 1])) i--;
+  return i;
+}
+
+/** Every move either copy has, in agreed order. Returns `mine` itself if it already has them all. */
+export function mergeMoves(mine: MoveEnvelope[], theirs: MoveEnvelope[]) {
+  const have = new Set(mine.map((m) => m.id));
+  let out = mine;
+  for (const env of theirs) {
+    if (have.has(env.id)) continue;
+    have.add(env.id);
+    const at = insertAt(out, env);
+    out = [...out.slice(0, at), env, ...out.slice(at)];
+  }
+  return out;
+}
+
+/** The seq for a new move made on top of `moves`. */
+export function nextSeq(moves: MoveEnvelope[]) {
+  let max = -1;
+  for (const m of moves) if (m.seq !== undefined && m.seq > max) max = m.seq;
+  return max + 1;
+}
 
 /** One match between two players. The host owns its lifecycle; players add moves. */
 export type GameSession = {
