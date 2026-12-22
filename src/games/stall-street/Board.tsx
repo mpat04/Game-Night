@@ -453,7 +453,8 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
                 <button key={id} type="button" disabled={!f || !(taking || buy)} onClick={() => (taking ? sendMove({ t: "take", from: id }) : setPicked({ buy: buying === id ? null : id }))}
                   aria-label={f ? `${taking ? "Take" : buy ? "Buy" : "In the window:"} ${CARDS[f].name}` : "Face-down card"}
                   className={`relative w-[4.4rem] self-start text-ink disabled:cursor-default sm:w-20 ${taking && f ? "ss-pick" : ""} ${buying === id ? "-translate-y-1" : ""}`}>
-                  {buy && <span className="absolute -bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded-full border-2 border-ink bg-butter px-1.5 text-[0.65rem] font-extrabold">Buy {buyPrice(CARDS[f])}<Coin size={10} /></span>}
+                  {/* Too dear right now? Still show the price, faded, so it's clear why it can't be bought. */}
+                  {f && (buy || (acting && state.actions > 0 && !picked.toss)) && <span title={buy ? undefined : `Costs ${buyPrice(CARDS[f])} coins`} className={`absolute -bottom-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-0.5 whitespace-nowrap rounded-full border-2 px-1.5 text-[0.65rem] font-extrabold ${buy ? "border-ink bg-butter" : "border-ink/40 bg-paper/80 text-ink-soft"}`}>{buy ? "Buy " : ""}{buyPrice(CARDS[f])}<Coin size={10} /></span>}
                   <div key={f} className="cm-flip">{f ? <BigCard face={f} /> : <Back />}</div>
                 </button>
               );
