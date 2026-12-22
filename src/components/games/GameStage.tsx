@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import type { GameSessionApi } from "@/games/useGameSession";
 import type { Seat } from "@/games/types";
@@ -17,6 +17,10 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   onLeave?: () => void;
 }) {
   const { session, game, state, outcome, score, actions } = api;
+  // A board can hold the result card back while it plays its own ending (per round).
+  const roundKey = session ? `${session.id}:${session.round}` : "";
+  const [held, setHeld] = useState<string | null>(null);
+  const holdResult = useCallback((hold: boolean) => setHeld(hold ? roundKey : null), [roundKey]);
   if (!session || !game || state === null || !score) return null;
 
   const seats = session.seats;
@@ -100,10 +104,11 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           sendMove={actions.sendMove}
           sendSignal={actions.sendSignal}
           onSignal={actions.onSignal}
-          roundKey={`${session.id}:${session.round}`}
+          roundKey={roundKey}
           outcome={outcome}
           opponentOnline={others.every((s) => online(s.playerId))}
           online={onlineIds}
+          holdResult={holdResult}
         />
       </section>
 
@@ -118,9 +123,9 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
         </footer>
       )}
 
-      {outcome && (
+      {outcome && held !== roundKey && (
         <ResultCard
-          key={`${session.id}:${session.round}`}
+          key={roundKey}
           seats={table}
           winner={outcome.winner}
           winners={outcome.winners}

@@ -40,7 +40,7 @@ const nameOf = (seats: Seat[], id: string, myId: string) => (id === myId ? "You"
 const tint = (seat: Seat | undefined, pct: number) =>
   seat ? `color-mix(in srgb, ${getColor(seat.color).hex} ${pct}%, var(--color-paper))` : undefined;
 
-export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }: Props) {
+export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey, holdResult }: Props) {
   const playing = mySeat !== null;
   const speaker = speakerOf(state);
   const referee = refereeOf(seats, online);
@@ -48,6 +48,11 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
   // ---- vote reveal: play it once when the vote closes in front of us ----------
   const [drama, setDrama] = useState(false);
   const closeDrama = useCallback(() => setDrama(false), []);
+  // The result card (and the winners' confetti) waits for the vote count to finish.
+  useEffect(() => {
+    holdResult?.(drama);
+  }, [drama, holdResult]);
+  useEffect(() => () => holdResult?.(false), [holdResult]);
   const [seenPhase, setSeenPhase] = useState(state.phase);
   if (seenPhase !== state.phase) {
     setSeenPhase(state.phase);
@@ -76,7 +81,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
       <style>{CSS}</style>
 
       <div className="flex flex-col gap-3">
-        {state.phase === "done" ? (
+        {state.phase === "done" && !drama ? (
           <Reveal state={state} seats={seats} myId={myId} />
         ) : playing ? (
           <SecretCard key={roundKey} state={state} myId={myId} compact={state.phase !== "reveal"} />
@@ -104,7 +109,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
           <VotePanel state={state} seats={seats} myId={myId} playing={playing} online={online}
             onVote={(target) => sendMove({ type: "vote", target })} />
         )}
-        {state.phase === "guess" && (
+        {state.phase === "guess" && !drama && (
           <GuessPanel state={state} seats={seats} myId={myId} online={online}
             onGuess={(word) => sendMove({ type: "guess", word })} />
         )}
@@ -113,7 +118,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, online, roundKey }
       {drama && <VoteDrama state={state} seats={seats} myId={myId} onClose={closeDrama} />}
 
       <div className="flex flex-col gap-3">
-        <Table state={state} seats={seats} myId={myId} online={online} />
+        <Table state={state} seats={seats} myId={myId} online={online} hideTruth={drama} />
         {(state.clueMode === "typed" || state.clues.some((c) => c.skipped)) && state.clues.length > 0 && (
           <ClueList state={state} seats={seats} myId={myId} />
         )}
@@ -456,7 +461,7 @@ function VoteDrama({ state, seats, myId, onClose }: { state: State; seats: Seat[
   const imp = seatOf(seats, state.imposter);
   const max = Math.max(1, ...Object.values(tally));
   return (
-    <div className="ip-fade fixed inset-0 z-40 grid place-items-center bg-ink/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Vote results" onClick={onClose}>
+    <div className="ip-fade fixed inset-0 z-40 grid place-items-center bg-ink/70 p-4 backdrop-blur-md" role="dialog" aria-modal="true" aria-label="Vote results" onClick={onClose}>
       <div className="card ip-pop flex w-full max-w-sm flex-col gap-3 p-5 text-center" onClick={(e) => e.stopPropagation()}>
         <h2 className="font-display text-2xl font-bold">The votes are in…</h2>
         <div className="flex flex-col gap-2">
@@ -513,9 +518,10 @@ function VoteDrama({ state, seats, myId, onClose }: { state: State; seats: Seat[
 
 // ---- table + clue list ------------------------------------------------------
 
-function Table({ state, seats, myId, online }: { state: State; seats: Seat[]; myId: string; online: string[] }) {
+function Table({ state, seats, myId, online, hideTruth }: { state: State; seats: Seat[]; myId: string; online: string[]; hideTruth: boolean }) {
   const speaker = speakerOf(state);
-  const done = state.phase === "done";
+  // Behind the vote count, don't give the imposter away.
+  const done = (state.phase === "done" || state.phase === "guess") && !hideTruth;
   return (
     <div className="card grid grid-cols-2 gap-1.5 p-2.5 sm:grid-cols-4 md:grid-cols-2 lg:grid-cols-3">
       {state.order.map((id) => {
