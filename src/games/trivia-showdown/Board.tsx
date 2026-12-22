@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import { getColor } from "@/lib/colors";
 import type { BoardProps, Seat, Seats } from "../types";
-import { fmt, isOver, pointsFor, standings, worth, type Move, type Question, type State } from "./logic";
+import { fmt, isOver, pointsFor, standings, worth, type Move, type Question, type Row, type State } from "./logic";
 import { CATEGORIES } from "./questions";
 
 type Props = BoardProps<State, Move, Seats>;
@@ -24,15 +24,27 @@ const LEVEL_LABEL = { easy: "Easy", medium: "Medium", hard: "Hard" };
 const CSS = `
 @keyframes ts-in { from{transform:translateY(8px); opacity:0} to{transform:none; opacity:1} }
 .ts-in { animation: ts-in .26s ease-out backwards; }
+@keyframes ts-slide { from{transform:translateX(48px) rotate(1.5deg); opacity:0} 70%{transform:translateX(-4px) rotate(-.3deg); opacity:1} to{transform:none} }
+.ts-slide { animation: ts-slide .42s cubic-bezier(.2,.9,.3,1.1) backwards; }
 @keyframes ts-pop { 0%{transform:scale(.4); opacity:0} 70%{transform:scale(1.15); opacity:1} 100%{transform:scale(1)} }
 .ts-pop { animation: ts-pop .32s cubic-bezier(.2,.9,.3,1.3) backwards; }
-@keyframes ts-right { 0%{transform:scale(1)} 40%{transform:scale(1.03)} 100%{transform:scale(1)} }
-.ts-right { animation: ts-right .4s ease-out; }
+@keyframes ts-lock { 0%{transform:scale(1)} 35%{transform:scale(.95)} 70%{transform:scale(1.025)} 100%{transform:scale(1)} }
+.ts-lock { animation: ts-lock .3s ease-out; }
+@keyframes ts-right { 0%{transform:scale(1)} 40%{transform:scale(1.04) rotate(-.6deg)} 100%{transform:scale(1)} }
+.ts-right { animation: ts-right .45s ease-out; }
 @keyframes ts-shake { 0%,100%{transform:translateX(0)} 25%{transform:translateX(-6px)} 50%{transform:translateX(5px)} 75%{transform:translateX(-3px)} }
 .ts-shake { animation: ts-shake .32s ease-in-out; }
 @keyframes ts-drain { from{transform:scaleX(1)} to{transform:scaleX(0)} }
 .ts-drain { transform-origin: left; animation: ts-drain linear both; }
-@media (prefers-reduced-motion: reduce) { .ts-in,.ts-pop,.ts-right,.ts-shake { animation: none; } }
+@keyframes ts-hurry { 0%,100%{transform:scale(1)} 50%{transform:scale(1.25)} }
+.ts-hurry { display:inline-block; animation: ts-hurry .5s ease-out; }
+@keyframes ts-fly { 0%{transform:translate(-50%,6px) scale(.7); opacity:0} 20%{transform:translate(-50%,-6px) scale(1.1); opacity:1} 70%{opacity:1} 100%{transform:translate(-50%,-34px) scale(1); opacity:0} }
+.ts-fly { position:absolute; left:50%; top:-4px; pointer-events:none; white-space:nowrap; animation: ts-fly 1.4s ease-out both; }
+@keyframes ts-rise { from{transform:scaleY(0)} to{transform:scaleY(1)} }
+.ts-rise { transform-origin: bottom; animation: ts-rise .55s cubic-bezier(.2,.9,.3,1.15) backwards; }
+@keyframes ts-drop { 0%{transform:translateY(-40px); opacity:0} 60%{transform:translateY(4px); opacity:1} 100%{transform:none} }
+.ts-drop { animation: ts-drop .45s cubic-bezier(.2,.9,.3,1.2) backwards; }
+@media (prefers-reduced-motion: reduce) { .ts-in,.ts-slide,.ts-pop,.ts-lock,.ts-right,.ts-shake,.ts-hurry,.ts-rise,.ts-drop { animation: none; } .ts-fly { animation-duration: .01s; display:none; } }
 `;
 
 const tint = (hex: string, pct: number) => `color-mix(in srgb, ${hex} ${pct}%, var(--color-paper))`;
@@ -50,6 +62,14 @@ function useStart(key: string) {
     try { sessionStorage.setItem(key, String(start)); } catch { /* storage full */ }
   }, [key, start]);
   return start;
+}
+
+/** Typing in a field, or a menu or dialog is open (say the host's game picker): keys aren't for the quiz. */
+function busyElsewhere(e: KeyboardEvent) {
+  const t = e.target as HTMLElement | null;
+  if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return true;
+  if ((e.key === "Enter" || e.key === " ") && t?.closest("button:not(:disabled), a, [role=menu]")) return true;
+  return !!document.querySelector('[role="dialog"], [role="menu"]');
 }
 
 function useNow(running: boolean) {
@@ -97,17 +117,28 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
     const ms = Date.now() - askAt;
     if (!canAnswer || ms < 0 || ms > timer * 1000) return;
     sendMove({ type: "answer", q, choice, ms });
+    try { navigator.vibrate?.(15); } catch { /* not supported */ }
   }
 
-  // Laptops: 1–4 or A–D.
-  const pickRef = useRef(pick);
-  useEffect(() => { pickRef.current = pick; });
+  // Laptops: 1–4 or A–D to answer; Enter or Space for the next question when playing solo.
+  const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+    keyRef.current = (e) => {
       const k = e.key.toLowerCase();
       const i = k.length === 1 ? Math.max("1234".indexOf(k), "abcd".indexOf(k)) : -1;
-      if (i >= 0) pickRef.current(i);
+      if (i >= 0) {
+        e.preventDefault();
+        pick(i);
+      } else if (solo && playing && revealed && (k === "enter" || k === " ")) {
+        e.preventDefault();
+        sendMove({ type: "next", q });
+      }
+    };
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || busyElsewhere(e)) return;
+      keyRef.current(e);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -142,14 +173,14 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
       <section className="card overflow-hidden" style={{ background: tint(cat.color, 18) }}>
         <div className="flex min-h-[9.5rem] flex-col items-center justify-center gap-2 px-4 py-4 text-center sm:min-h-[11rem] sm:px-8">
           {intro ? (
-            <div className="ts-in flex flex-col items-center gap-2">
+            <div className="ts-slide flex flex-col items-center gap-2">
               <span className="font-display text-4xl font-bold sm:text-5xl">{cat.label}</span>
               <span className="font-display text-xl font-semibold text-ink-soft">{LEVEL_LABEL[question.level]}{last ? ", last question" : ""}</span>
             </div>
           ) : (
             <>
               <span className="text-sm font-bold text-ink-soft">{cat.label} · {LEVEL_LABEL[question.level]}</span>
-              <h2 className="ts-in text-balance font-display text-2xl font-bold leading-tight sm:text-3xl">{question.text}</h2>
+              <h2 className="ts-slide text-balance font-display text-2xl font-bold leading-tight sm:text-3xl">{question.text}</h2>
             </>
           )}
         </div>
@@ -159,7 +190,13 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
 
       <div className="flex min-h-9 items-center justify-center gap-2 text-center font-display text-lg font-semibold" aria-live="polite">
         {intro ? (
-          <span className="text-ink-soft">Get ready…</span>
+          <span className="flex items-center gap-2 text-ink-soft">
+            Get ready
+            <b key={Math.ceil((askAt - now) / 1000)} className="ts-pop grid size-8 place-items-center rounded-full border-[3px] border-ink bg-paper text-ink tabular-nums">
+              {Math.max(1, Math.ceil((askAt - now) / 1000))}
+            </b>
+            {playing && <span className="hidden text-sm [@media(hover:hover)_and_(pointer:fine)]:inline">Keys 1–4 or A–D work too</span>}
+          </span>
         ) : revealed ? (
           playing ? (
             gained ? <span className="ts-pop rounded-full border-[3px] border-ink bg-mintbg px-3 tabular-nums">Correct! +{fmt(gained)}</span>
@@ -171,7 +208,7 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
           <span>Time&apos;s up!</span>
         ) : (
           <span aria-live="off" className="tabular-nums">
-            <b className={hurry ? "text-berry-dark" : ""}>{secs}s</b>
+            <b key={hurry ? secs : "calm"} className={hurry ? "ts-hurry text-berry-dark" : ""}>{secs}s</b>
             {playing && <span className="text-ink-soft"> · worth {fmt(worth(timer * 1000 - left, timer))}</span>}
           </span>
         )}
@@ -181,7 +218,7 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
         {question.choices.map((text, i) => intro ? (
           <div key={i} aria-hidden className="min-h-[3.75rem] rounded-2xl border-[3px] border-dashed border-line sm:min-h-[4.5rem]" />
         ) : (
-          <Choice key={i} index={i} text={text} disabled={!canAnswer} onPick={() => pick(i)}
+          <Choice key={i} index={i} text={text} delay={180 + i * 70} disabled={!canAnswer} onPick={() => pick(i)}
             picked={mine?.choice === i} revealed={revealed} right={question.answer === i}
             pickers={revealed && !solo ? seats.filter((s) => answers[s.playerId]?.choice === i) : []} />
         ))}
@@ -210,15 +247,16 @@ function TimerBar({ from, ms, color }: { from: number; ms: number; color: string
   );
 }
 
-function Choice({ index, text, disabled, picked, revealed, right, pickers, onPick }: {
-  index: number; text: string; disabled: boolean; picked: boolean; revealed: boolean; right: boolean; pickers: Seat[]; onPick: () => void;
+function Choice({ index, text, delay, disabled, picked, revealed, right, pickers, onPick }: {
+  index: number; text: string; delay: number; disabled: boolean; picked: boolean; revealed: boolean; right: boolean; pickers: Seat[]; onPick: () => void;
 }) {
   const look = revealed
     ? right ? "ts-right bg-[#a9ecd0] shadow-[0_4px_0_var(--color-ink)]" : picked ? "ts-shake bg-[#ffd0d8]" : "bg-paper"
-    : picked ? "translate-y-[3px] bg-butter" : disabled ? "bg-paper opacity-70" : "bg-paper shadow-[0_4px_0_var(--color-ink)] hover:-translate-y-px active:translate-y-[3px] active:shadow-none";
+    : picked ? "ts-lock translate-y-[3px] bg-butter ring-4 ring-ink/15" : disabled ? "bg-paper opacity-70" : "bg-paper shadow-[0_4px_0_var(--color-ink)] hover:-translate-y-px active:translate-y-[3px] active:shadow-none";
   const faded = revealed && !right && !picked ? "opacity-50" : "";
   return (
-    <button type="button" disabled={disabled} aria-pressed={picked} onClick={onPick}
+    <button type="button" disabled={disabled} aria-pressed={picked} onClick={onPick} style={picked || revealed ? undefined : { animationDelay: `${delay}ms` }}
+      aria-keyshortcuts={`${index + 1} ${LETTERS[index]}`}
       className={`ts-in flex min-h-[3.75rem] w-full touch-manipulation select-none items-center gap-3 rounded-2xl border-[3px] border-ink px-3 py-2 text-left font-display text-lg font-semibold leading-tight transition-[transform,box-shadow,background-color] duration-100 sm:min-h-[4.5rem] sm:text-xl ${look}`}>
       <span className={`grid size-8 shrink-0 place-items-center rounded-lg border-2 border-ink text-base font-bold ${faded}`} style={{ background: BADGES[index] }} aria-hidden>
         {revealed && right ? "✓" : revealed && picked ? "✕" : LETTERS[index]}
@@ -227,6 +265,9 @@ function Choice({ index, text, disabled, picked, revealed, right, pickers, onPic
         {text}
         {revealed && (right || picked) && <span className="sr-only">{right ? " (right answer)" : " (your answer, wrong)"}</span>}
       </span>
+      {picked && !revealed && (
+        <span className="ts-pop shrink-0 rounded-full border-2 border-ink bg-paper px-2 py-0.5 text-xs font-bold" aria-hidden>Locked in</span>
+      )}
       {pickers.length > 0 && (
         <span className="flex max-w-[6.5rem] shrink-0 flex-wrap justify-end" aria-label={`Picked by ${pickers.map((s) => s.nickname).join(", ")}`}>
           {pickers.map((s, i) => (
@@ -242,9 +283,12 @@ function Choice({ index, text, disabled, picked, revealed, right, pickers, onPic
 
 /** Totals so far. While a question is open it only says who has answered, never what. */
 function Scores({ state, seats, myId, online, asking }: { state: State; seats: Seats; myId: string; online: string[]; asking: boolean }) {
+  const rows = standings(state);
+  const list = useRef<HTMLOListElement>(null);
+  useFlip(list, rows.map((r) => r.id).join());
   return (
-    <ol className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="Scores">
-      {standings(state).map((r) => {
+    <ol ref={list} className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" aria-label="Scores">
+      {rows.map((r) => {
         const s = seats.find((x) => x.playerId === r.id);
         if (!s) return null;
         const here = online.includes(r.id);
@@ -252,19 +296,65 @@ function Scores({ state, seats, myId, online, asking }: { state: State; seats: S
         const gained = state.revealed ? pointsFor(state, state.q, r.id) : 0;
         const note = state.revealed ? (gained ? `+${fmt(gained)}` : "+0") : locked ? "Locked in" : !here ? "Offline" : asking ? "Thinking…" : "Ready";
         return (
-          <li key={r.id} className={`flex min-w-0 items-center gap-1.5 rounded-xl border-[3px] px-1.5 py-1 transition-colors ${r.id === myId ? "border-ink" : "border-line"}`}
+          <li key={r.id} data-id={r.id} className={`relative flex min-w-0 items-center gap-1.5 rounded-xl border-[3px] px-1.5 py-1 transition-colors ${r.id === myId ? "border-ink" : "border-line"}`}
             style={{ background: tint(getColor(s.color).hex, state.revealed ? (gained ? 34 : 8) : locked ? 34 : 8) }}>
             <Sprite sprite={s.sprite} color={s.color} size={30} className={here ? "" : "opacity-40 grayscale"} />
             <span className="flex min-w-0 flex-1 flex-col leading-tight">
               <span className="truncate font-display text-sm font-semibold">{r.id === myId ? "You" : s.nickname}</span>
-              <span className={`text-xs font-bold tabular-nums ${gained ? "text-ink" : "text-ink-soft"}`}>{note}</span>
+              <span key={note} className={`ts-in text-xs font-bold tabular-nums ${gained ? "text-ink" : "text-ink-soft"}`}>{note}</span>
             </span>
-            <b className="font-display tabular-nums">{fmt(r.score)}</b>
+            <b className="font-display tabular-nums"><CountUp value={r.score} /></b>
+            {gained > 0 && <span className="ts-fly rounded-full border-2 border-ink bg-mintbg px-1.5 font-display text-sm font-bold" aria-hidden>+{fmt(gained)}</span>}
           </li>
         );
       })}
     </ol>
   );
+}
+
+const calm = () => typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+
+/** Slides the list's children from where they were to where they are now when their order changes. */
+function useFlip(list: RefObject<HTMLElement | null>, order: string) {
+  const was = useRef(new Map<string, DOMRect>());
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const now = new Map<string, DOMRect>();
+    for (const child of Array.from(el.children) as HTMLElement[]) {
+      const id = child.dataset.id;
+      if (!id) continue;
+      const box = child.getBoundingClientRect();
+      now.set(id, box);
+      const old = was.current.get(id);
+      if (old && !calm() && (old.left !== box.left || old.top !== box.top))
+        child.animate([{ transform: `translate(${old.left - box.left}px, ${old.top - box.top}px)` }, { transform: "none" }],
+          { duration: 500, delay: 250, easing: "cubic-bezier(.2,.8,.2,1)", fill: "backwards" });
+    }
+    was.current = now;
+  }, [list, order]);
+}
+
+/** A number that counts up to its new value. */
+function CountUp({ value }: { value: number }) {
+  const [shown, setShown] = useState(value);
+  const from = useRef(value);
+  useEffect(() => {
+    if (value === from.current) return;
+    const start = from.current;
+    from.current = value;
+    const span = calm() ? 0 : 700;
+    const t0 = performance.now();
+    let raf = 0;
+    const step = (t: number) => {
+      const k = span ? Math.min(1, (t - t0) / span) : 1;
+      setShown(Math.round(start + (value - start) * (1 - (1 - k) ** 3)));
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{fmt(shown)}</>;
 }
 
 // ---- the end ---------------------------------------------------------------------
@@ -275,24 +365,7 @@ function Final({ state, settings, seats, myId, mySeat, roundKey }: Props) {
   return (
     <>
       {solo && mySeat !== null && <PersonalBest score={rows[0].score} settings={settings} roundKey={roundKey} />}
-      {!solo && (
-        <ol className="card flex flex-col gap-1.5 p-3" aria-label="Final scores">
-          {rows.map((r) => {
-            const s = seats.find((x) => x.playerId === r.id);
-            if (!s) return null;
-            const place = rows.findIndex((x) => x.score === r.score) + 1;
-            return (
-              <li key={r.id} className="flex items-center gap-2 rounded-xl px-2 py-1" style={{ background: tint(getColor(s.color).hex, place === 1 ? 36 : 14) }}>
-                <b className="w-5 text-center font-display">{place}</b>
-                <Sprite sprite={s.sprite} color={s.color} size={32} />
-                <span className="min-w-0 flex-1 truncate font-display text-lg font-semibold">{r.id === myId ? "You" : s.nickname}</span>
-                <span className="text-sm font-bold text-ink-soft">{r.right} right</span>
-                <b className="w-16 text-right font-display text-lg tabular-nums">{fmt(r.score)}</b>
-              </li>
-            );
-          })}
-        </ol>
-      )}
+      {!solo && <Podium rows={rows} seats={seats} myId={myId} />}
       <section className="card p-3">
         <h2 className="mb-1 px-1 font-display text-lg font-bold">All the answers</h2>
         <ol className="flex flex-col divide-y-2 divide-line">
@@ -304,6 +377,57 @@ function Final({ state, settings, seats, myId, mySeat, roundKey }: Props) {
         </ol>
       </section>
     </>
+  );
+}
+
+/** Top three on a podium (rising 3rd, 2nd, then 1st), everyone else in a list below. */
+function Podium({ rows, seats, myId }: { rows: Row[]; seats: Seats; myId: string }) {
+  const placed = rows.flatMap((r) => {
+    const seat = seats.find((x) => x.playerId === r.id);
+    return seat ? [{ ...r, seat, place: rows.findIndex((x) => x.score === r.score) + 1 }] : [];
+  });
+  const top = placed.slice(0, 3);
+  // Left to right: 2nd, 1st, 3rd.
+  const stage = [top[1], top[0], top[2]].filter((x): x is (typeof top)[number] => !!x);
+  const HEIGHT: Record<number, string> = { 1: "h-28 sm:h-32", 2: "h-20 sm:h-24", 3: "h-14 sm:h-16" };
+  const rest = placed.slice(3);
+  return (
+    <section className="card flex flex-col gap-2 p-3" aria-label="Final scores">
+      <ol className="flex items-end justify-center gap-2 pt-2 sm:gap-3">
+        {stage.map((r) => {
+          const order = top.indexOf(r); // 0 = first
+          const wait = (2 - order) * 350;
+          return (
+            <li key={r.id} className="flex w-[30%] max-w-40 flex-col items-center gap-1" aria-label={`${r.place}. ${r.id === myId ? "You" : r.seat.nickname}, ${fmt(r.score)} points, ${r.right} right`}>
+              <span className="ts-drop flex flex-col items-center" style={{ animationDelay: `${wait + 450}ms` }} aria-hidden>
+                {r.place === 1 && <span className="font-display text-2xl leading-none">👑</span>}
+                <Sprite sprite={r.seat.sprite} color={r.seat.color} size={r.place === 1 ? 52 : 42} bounce={r.place === 1} />
+              </span>
+              <span className="w-full truncate text-center font-display text-base font-semibold leading-tight" aria-hidden>{r.id === myId ? "You" : r.seat.nickname}</span>
+              <span className="font-display text-sm font-bold tabular-nums leading-none" aria-hidden>{fmt(r.score)}</span>
+              <div className={`ts-rise flex w-full flex-col items-center justify-start rounded-t-xl border-[3px] border-b-0 border-ink pt-1 ${HEIGHT[r.place] ?? HEIGHT[3]}`}
+                style={{ animationDelay: `${wait}ms`, background: tint(getColor(r.seat.color).hex, r.place === 1 ? 55 : 30) }} aria-hidden>
+                <b className="font-display text-2xl">{r.place}</b>
+                <span className="text-xs font-bold text-ink-soft">{r.right} right</span>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
+      {rest.length > 0 && (
+        <ol className="flex flex-col gap-1.5 border-t-[3px] border-ink pt-2" start={4}>
+          {rest.map((r, i) => (
+            <li key={r.id} className="ts-in flex items-center gap-2 rounded-xl px-2 py-1" style={{ animationDelay: `${1300 + i * 80}ms`, background: tint(getColor(r.seat.color).hex, 14) }}>
+              <b className="w-5 text-center font-display">{r.place}</b>
+              <Sprite sprite={r.seat.sprite} color={r.seat.color} size={30} />
+              <span className="min-w-0 flex-1 truncate font-display text-lg font-semibold">{r.id === myId ? "You" : r.seat.nickname}</span>
+              <span className="text-sm font-bold text-ink-soft">{r.right} right</span>
+              <b className="w-16 text-right font-display text-lg tabular-nums">{fmt(r.score)}</b>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }
 
