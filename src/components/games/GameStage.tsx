@@ -38,7 +38,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   const Board = game.Board;
 
   return (
-    <div key={session.id} className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pb-8 pt-3 sm:gap-4 sm:px-4 sm:pt-5">
+    <div key={session.id} className={`screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pt-3 sm:gap-4 sm:px-4 sm:pt-5 ${outcome ? "pb-24" : "pb-8"}`}>
       <header className="flex items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <h1 className="min-w-0 truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{game.name}</h1>
