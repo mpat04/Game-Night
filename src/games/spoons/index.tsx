@@ -11,7 +11,7 @@ export const spoons: GameDefinition<State, Move, Seat[]> = {
   howTo: [
     "Everyone passes at once. A new card arrives from your left: keep it by swapping out one of yours, or pass it on.",
     "Get four of a kind and quietly grab a spoon.",
-    "Once one spoon is gone, everyone grabs! There's one spoon fewer than players.",
+    "Nobody is told when a spoon goes, so keep an eye on the table. Once one is missing, anyone can grab. There's one spoon fewer than players.",
     "Left without a spoon? Knockout: you're out. Letters: you get a letter of S-P-O-O-N.",
     "Last player standing wins.",
   ],
