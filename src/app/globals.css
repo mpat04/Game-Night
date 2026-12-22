@@ -5,7 +5,7 @@
   --color-cream: #fff6ea;
   --color-paper: #fffdf8;
   --color-ink: #3d2c3e;
-  --color-ink-soft: #7a6676;
+  --color-ink-soft: #725e6e; /* 4.5:1+ on every pastel card tint */
   --color-line: #ead9c6;
   --color-berry: #f25f7a;
   /* Deep enough for 4.5:1 text on paper and cream. */
