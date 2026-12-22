@@ -182,6 +182,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
   const under = n > 0 ? lv[n - 1] : null;
   const perfect = !!lastBlock && !!under && Math.abs(lastBlock.x - under.x) <= 6;
   const milestone = n > 0 && n % 10 === 0;
+  // "Your drop!" waits for a landing badge to clear so the two don't pile up.
+  const cueFrom = dropAt !== null && (perfect || milestone) ? FALL + 1.1 : 0;
   const badge = sinceLand >= 0 && sinceLand < 1.1 ? (milestone ? `Height ${n}!` : perfect ? "Perfect!" : null) : null;
 
   // Which blocks are in the falling group?
@@ -447,7 +449,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
             </span>
           </div>
         )}
-        {myTurn && !toppled && elapsed < 1.4 && (
+        {myTurn && !toppled && (!solo || state.turn === 0) && elapsed >= cueFrom && elapsed < cueFrom + 1.4 && (
           <div className="pointer-events-none absolute inset-x-0 top-[22%] flex justify-center">
             <span className="pop-in rounded-full border-[3px] border-ink px-4 py-1 font-display text-xl font-bold" style={{ background: lighten(hex(active), 0.5) }}>
               Your drop!
