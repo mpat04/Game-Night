@@ -7,6 +7,7 @@ import { BEST_OF_OPTIONS } from "@/games/session";
 import type { Seat, Settings } from "@/games/types";
 import type { PlayerPresence } from "@/lib/backend";
 import { getColor } from "@/lib/colors";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 import { Segmented } from "./Segmented";
 
 const settingsKey = (id: string) => `gn-settings:${id}`;
@@ -52,11 +53,39 @@ export function GamePicker({ players, myId, current, inGame = false, onBrowse, o
   const [gameId, setGameId] = useState<string | null>(null);
   const game = gameId ? getGame(gameId) ?? null : null;
   const scroller = useRef<HTMLDivElement>(null);
+  useDocumentTitle(game ? `${game.name} setup` : "Pick a game");
 
-  // Each screen (catalog or a game's setup) starts at the top.
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastGame = useRef<string | null>(null);
+
+  // Keyboard and screen-reader users land inside the dialog, and go back to the button
+  // that opened it when it closes.
+  // (Captured while rendering, before any of the effects below move focus.)
+  const [opener] = useState(() => (typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null)));
+  useEffect(() => () => {
+    const at = document.activeElement;
+    if (opener?.isConnected && (!at || at === document.body || scroller.current?.contains(at))) opener.focus({ preventScroll: true });
+  }, [opener]);
+
+  // Each screen (catalog or a game's setup) starts at the top, with focus on its title;
+  // back on the catalog, focus returns to the game you were looking at.
   useEffect(() => {
     scroller.current?.scrollTo({ top: 0 });
+    const card = !gameId && lastGame.current ? scroller.current?.querySelector<HTMLElement>(`[data-game="${lastGame.current}"]`) : null;
+    (card ?? heading.current)?.focus({ preventScroll: true });
+    if (gameId) lastGame.current = gameId;
   }, [gameId]);
+
+  // Tab stays inside the dialog (the lobby or board behind it is covered).
+  function trapTab(e: React.KeyboardEvent) {
+    if (e.key !== "Tab" || !scroller.current) return;
+    const items = [...scroller.current.querySelectorAll<HTMLElement>("button:not(:disabled), [href], input, [tabindex]:not([tabindex='-1'])")];
+    if (!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    const at = document.activeElement;
+    if (e.shiftKey && (at === first || at === heading.current)) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
+  }
 
   useEffect(() => {
     onBrowse(gameId ?? "catalog");
@@ -74,14 +103,14 @@ export function GamePicker({ players, myId, current, inGame = false, onBrowse, o
   }, [gameId, onClose]);
 
   return (
-    <div ref={scroller} className="sheet-in fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-cream" role="dialog" aria-modal="true" aria-label="Choose a game"
+    <div ref={scroller} className="sheet-in fixed inset-0 z-30 overflow-y-auto overscroll-contain bg-cream" role="dialog" aria-modal="true" aria-label={game ? `Set up ${game.name}` : "Choose a game"} onKeyDown={trapTab}
       style={{ backgroundImage: "radial-gradient(#f1e2cf 1.2px, transparent 1.2px)", backgroundSize: "22px 22px" }}>
       <div className="mx-auto flex min-h-dvh max-w-4xl flex-col gap-5 px-4 pb-32 pt-5 sm:pt-8">
         <div className="flex items-center gap-3">
           <button className="btn btn-secondary btn-small" onClick={() => (gameId ? setGameId(null) : onClose())}>
             ← {gameId ? "All games" : inGame ? "Back to game" : "Lobby"}
           </button>
-          <h1 key={gameId ?? "all"} className="screen-in min-w-0 truncate font-display text-2xl font-bold sm:text-3xl">{game ? game.name : "Pick a game"}</h1>
+          <h1 key={gameId ?? "all"} ref={heading} tabIndex={-1} className="screen-in min-w-0 truncate outline-none font-display text-2xl font-bold sm:text-3xl">{game ? game.name : "Pick a game"}</h1>
         </div>
         {game ? (
           <GameSetup key={game.id} game={game} players={players} myId={myId} onStart={onStart} />
@@ -93,8 +122,9 @@ export function GamePicker({ players, myId, current, inGame = false, onBrowse, o
                   style={{ animationDelay: `${Math.min(i, 10) * 30}ms`, background: `color-mix(in srgb, ${g.accent} 16%, var(--color-paper))` }}
                   className="card pop-in flex w-full items-center gap-4 p-4 text-left transition-transform hover:-translate-y-0.5 active:translate-y-0.5"
                   onClick={() => setGameId(g.id)}
+                  data-game={g.id}
                 >
-                  <span className="grid shrink-0 place-items-center rounded-2xl border-[3px] border-ink bg-paper p-1.5">
+                  <span aria-hidden className="grid shrink-0 place-items-center rounded-2xl border-[3px] border-ink bg-paper p-1.5">
                     <g.Thumbnail size={76} />
                   </span>
                   <span className="flex min-w-0 flex-col">
@@ -178,10 +208,10 @@ function GameSetup({ game, players, myId, onStart }: {
                     type="button"
                     aria-pressed={on}
                     onClick={() => toggle(p.playerId)}
-                    className={`flex items-center gap-1.5 rounded-full border-[3px] py-0.5 pl-0.5 pr-3 font-display font-semibold ${on ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line text-ink-soft"}`}
+                    className={`flex min-h-11 items-center gap-1.5 rounded-full border-[3px] py-0.5 pl-1 pr-3 font-display font-semibold ${on ? "border-ink shadow-[0_3px_0_var(--color-ink)]" : "border-line text-ink-soft"}`}
                     style={{ background: on ? `color-mix(in srgb, ${getColor(p.color).hex} 35%, var(--color-paper))` : "var(--color-paper)" }}
                   >
-                    <Sprite sprite={p.sprite} color={p.color} size={30} />
+                    <Sprite sprite={p.sprite} color={p.color} size={30} title="" />
                     {p.nickname}
                     {on && <span aria-hidden>✓</span>}
                   </button>

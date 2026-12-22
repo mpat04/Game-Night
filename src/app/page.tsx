@@ -8,6 +8,7 @@ import { PLAYER_COLORS } from "@/lib/colors";
 import { formatCode, normalizeCode } from "@/lib/constants";
 import { getIdentity } from "@/lib/identity";
 import { SPRITE_IDS } from "@/lib/sprites";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 
 export default function Home() {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function Home() {
   const [error, setError] = useState<string | null>(null);
 
   const normalized = normalizeCode(code);
+  useDocumentTitle("");
 
   async function host() {
     setBusy(true);
@@ -51,8 +53,14 @@ export default function Home() {
         Game <span className="text-berry">Night</span>
       </h1>
       <p className="mt-3 max-w-md text-center text-lg text-ink-soft">
-        Start a lobby, share the code, and play together. No accounts, just pick a name.
+        Party games for 1 to 8 friends, on any phone or laptop. Start a lobby, send the link, play. No accounts, no downloads.
       </p>
+      <ul className="mt-4 flex max-w-lg flex-wrap justify-center gap-2 text-sm font-extrabold" aria-label="Kinds of games">
+        {["Trivia", "Word races", "Card games", "Quick duels", "Party games"].map((t, i) => (
+          <li key={t} className="pop-in rounded-full border-2 border-ink px-3 py-0.5"
+            style={{ animationDelay: `${300 + i * 50}ms`, background: ["#ffe8a3", "#d8f5e9", "#dbeeff", "#ffd9e0", "#eadcff"][i] }}>{t}</li>
+        ))}
+      </ul>
 
       <div className="mt-10 grid w-full max-w-3xl gap-6 md:grid-cols-2">
         <section className="card flex flex-col gap-4 p-6">
@@ -74,11 +82,11 @@ export default function Home() {
         >
           <div>
             <h2 className="font-display text-2xl font-semibold">Join with a code</h2>
-            <p className="text-ink-soft">Got a code from a friend? Type it here.</p>
+            <p className="text-ink-soft">Got a code or link from a friend? Type or paste it here.</p>
           </div>
           <input
             className="input text-center uppercase tracking-[0.2em]"
-            placeholder="KXRT-7M2P"
+            placeholder="ABCD-2345"
             value={code}
             onChange={(e) => onCodeChange(e.target.value)}
             autoCapitalize="characters"
@@ -90,13 +98,13 @@ export default function Home() {
           <button className="btn btn-mint w-full" type="submit" disabled={!normalized}>
             Join lobby
           </button>
-          {code.replace("-", "").length === 8 && !normalized && (
-            <p className="text-sm text-berry-dark">That code doesn&apos;t look right. Codes never use O, I, 0 or 1.</p>
-          )}
+          <p className="-mt-4 text-sm font-semibold text-berry-dark [&:not(:empty)]:mt-0" aria-live="polite">
+            {code.replace("-", "").length === 8 && !normalized ? "That code doesn't look right. Codes never use O, I, 0 or 1." : ""}
+          </p>
         </form>
       </div>
 
-      {error && <p className="mt-6 font-semibold text-berry-dark">{error}</p>}
+      {error && <p className="mt-6 font-semibold text-berry-dark" role="alert">{error}</p>}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import { getBackend } from "@/lib/backend";
 import { getIdentity } from "@/lib/identity";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 
 type Kind = "not_found" | "locked" | "kicked" | "full" | "left" | "error" | "loading";
 
@@ -23,6 +24,7 @@ export function StatusScreen({ kind, detail, onRetry, retryLabel = "Try again" }
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const c = COPY[kind];
+  useDocumentTitle(c.title.replace("…", ""));
 
   async function host() {
     setBusy(true);
@@ -38,10 +40,10 @@ export function StatusScreen({ kind, detail, onRetry, retryLabel = "Try again" }
   return (
     <div className="mx-auto flex min-h-dvh max-w-md flex-col items-center justify-center px-5 text-center">
       <div className="card pop-in flex w-full flex-col items-center gap-3 p-8">
-        <Sprite sprite={c.sprite} color={c.color} size={96} bounce />
+        <Sprite sprite={c.sprite} color={c.color} size={96} bounce title="" />
         <h1 className="font-display text-3xl font-semibold">{c.title}</h1>
         <p className="text-ink-soft">{c.body}</p>
-        {detail && <p className="text-sm text-ink-soft/80">{detail}</p>}
+        {detail && <p className="text-sm text-ink-soft">{detail}</p>}
         {kind !== "loading" && (
           <div className="mt-3 flex w-full flex-col gap-3">
             {onRetry && (

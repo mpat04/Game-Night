@@ -10,6 +10,7 @@ import type { PlayerPresence } from "@/lib/backend";
 import { getColor } from "@/lib/colors";
 import { formatCode, MAX_PLAYERS } from "@/lib/constants";
 import type { useLobby } from "@/lib/useLobby";
+import { useDocumentTitle } from "@/lib/useDocumentTitle";
 
 type Lobby = ReturnType<typeof useLobby>;
 type Toast = { id: number; text: string; color: string; sprite: string; crown?: boolean };
@@ -35,6 +36,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const game = useGameSession(code, lobby);
   const myId = lobby.myId ?? "";
   const inGame = !!game.session;
+  useDocumentTitle(game.session ? getGame(game.session.gameId)?.name ?? "Playing" : `Lobby ${formatCode(code)}`);
   // Only the host who is here now can be "setting up" a game: a host who left with the
   // picker open shouldn't leave "<new host> is setting up …" behind.
   const browsingName = !host || game.browsing === "catalog" ? null : game.browsing ? getGame(game.browsing)?.name : null;
@@ -63,6 +65,12 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   const hostNote = !actingHost && nextHost
     ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? hostName ?? "The host"} left. ${nextHost.nickname} picks what's next.`
     : !actingHost && host ? `Waiting for ${host.nickname}…` : null;
+
+  // Fresh into the lobby (just joined, or back from a game): focus its heading rather than leaving it on <body>.
+  const landing = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!inGame && (document.activeElement === document.body || document.activeElement === null)) landing.current?.focus({ preventScroll: true });
+  }, [inGame]);
 
   // Coming from the (long) setup form on a phone, out of a game, or into a different
   // game (Change game / Rematch): start at the top, not where the last board left off.
@@ -120,7 +128,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
       {/* Mid-game, one at a time up top, so they don't sit over the board. */}
       {(inGame ? toasts.slice(-1) : toasts).map((t) => (
         <div key={t.id} className="toast-in flex items-center gap-2 rounded-full border-[3px] border-ink bg-paper py-1 pl-1 pr-4 font-display font-semibold shadow-[0_3px_0_var(--color-ink)]">
-          <Sprite sprite={t.sprite} color={t.color} size={28} />
+          <Sprite sprite={t.sprite} color={t.color} size={28} title="" />
           {t.crown && <span aria-hidden>👑</span>}
           {t.text}
         </div>
@@ -149,10 +157,12 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
   return (
     <div className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-4 px-4 pb-32 pt-3 sm:gap-5 sm:pb-10 sm:pt-6">
       <header className="flex items-center justify-between gap-3">
-        <span className="font-display text-xl font-bold">
-          Game <span className="text-berry">Night</span>
+        <span className="font-display text-xl font-bold" aria-hidden>
+          Game <span className="text-berry-dark">Night</span>
         </span>
-        <button className="btn btn-secondary btn-small" onClick={actions.leave}>
+        {/* Screen readers land here after joining, so they know where they are. */}
+        <h1 ref={landing} tabIndex={-1} className="sr-only outline-none">Game Night lobby {formatCode(code)}</h1>
+        <button className="btn btn-secondary btn-small min-h-11" onClick={actions.leave}>
           Leave
         </button>
       </header>
@@ -184,7 +194,8 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
         {Array.from({ length: Math.max(0, MAX_PLAYERS - shown.length) }, (_, i) => (
           <li
             key={`empty-${i}`}
-            className="grid min-h-28 place-items-center rounded-[var(--radius-chunk)] border-[3px] border-dashed border-line px-2 text-center font-display text-sm text-ink-soft/70 sm:min-h-40 sm:text-base"
+            aria-hidden={i > 0 || undefined}
+            className="grid min-h-28 place-items-center rounded-[var(--radius-chunk)] border-[3px] border-dashed border-line px-2 text-center font-display text-sm text-ink-soft sm:min-h-40 sm:text-base"
           >
             {i === 0 ? (locked ? "🔒 Locked" : <span className="waiting-dots whitespace-nowrap">Waiting for a friend</span>) : ""}
           </li>
@@ -202,7 +213,7 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
             title="Shortcut: R"
           >
             {me?.ready ? "✓ Ready!" : "Ready up"}
-            <kbd className="hidden rounded-md border-2 border-ink/30 px-1.5 font-sans text-xs text-ink-soft sm:inline">R</kbd>
+            <kbd aria-hidden className="hidden rounded-md border-2 border-ink/30 px-1.5 font-sans text-xs text-ink-soft sm:inline">R</kbd>
           </button>
           {actingHost ? (
             // The host closed their tab: whoever takes over needn't wait out the grace period.
@@ -260,13 +271,15 @@ function ShareCard({ code, locked, isHost, onToggleLock }: { code: string; locke
         >
           {formatCode(code)}
         </button>
-        <span className="h-5 text-sm font-semibold text-emerald-600" aria-live="polite">
+        {/* The link itself, so it can be read out or typed on another device. */}
+        <span className="max-w-full truncate text-sm font-semibold text-ink-soft">{link.replace(/^https?:\/\//, "")}</span>
+        <span className="h-5 text-sm font-semibold text-emerald-700" aria-live="polite">
           {copied && <span key={copied} className="toast-in inline-block">{copied === "code" ? "✓ Code copied!" : "✓ Link copied!"}</span>}
         </span>
       </div>
       <div className="flex w-full flex-wrap justify-center gap-2 sm:w-auto sm:flex-col">
         {canShare ? (
-          <button className="btn btn-primary flex-1" onClick={() => navigator.share({ title: "Join my Game Night", url: link }).catch(() => {})}>
+          <button className="btn btn-primary flex-1" onClick={() => navigator.share({ title: "Join my Game Night", text: `Come play! Lobby code ${formatCode(code)}`, url: link }).catch(() => {})}>
             Share invite
           </button>
         ) : (
@@ -290,6 +303,16 @@ function PlayerCard({ player, leaving, isMe, isHost, canKick, onKick }: {
 }) {
   const [confirm, setConfirm] = useState(false);
   const hex = getColor(player.color).hex;
+  const keepBtn = useRef<HTMLButtonElement>(null);
+  const kickBtn = useRef<HTMLButtonElement>(null);
+  const wasConfirming = useRef(false);
+
+  // Keyboard: the safe choice ("Keep") gets focus when asked, and focus goes back to × after.
+  useEffect(() => {
+    if (confirm) keepBtn.current?.focus({ preventScroll: true });
+    else if (wasConfirming.current && document.activeElement === document.body) kickBtn.current?.focus({ preventScroll: true });
+    wasConfirming.current = confirm;
+  }, [confirm]);
 
   // Back out of "Remove?" after a few seconds if the host doesn't follow through.
   useEffect(() => {
@@ -306,18 +329,19 @@ function PlayerCard({ player, leaving, isMe, isHost, canKick, onKick }: {
     >
       {isHost && (
         <span key={player.playerId} className="pop-in absolute left-2 top-2 rounded-full border-2 border-ink bg-butter px-2 text-xs font-extrabold" title="Host">
-          👑 Host
+          <span aria-hidden>👑 </span>Host
         </span>
       )}
       {canKick && (
         confirm ? (
-          <span className="toast-in absolute inset-x-2 top-2 z-10 flex justify-end gap-1">
-            <button className="rounded-full border-2 border-ink bg-berry px-3 py-1 text-sm font-extrabold text-white" onClick={onKick}>Remove</button>
-            <button className="rounded-full border-2 border-ink bg-paper px-3 py-1 text-sm font-extrabold" onClick={() => setConfirm(false)}>Keep</button>
+          <span className="toast-in absolute inset-x-1.5 top-1.5 z-10 flex justify-end gap-1" onKeyDown={(e) => { if (e.key === "Escape") setConfirm(false); }}>
+            <button className="min-h-10 rounded-full border-2 border-ink bg-berry-deep px-3 py-1 text-sm font-extrabold text-white" onClick={onKick} aria-label={`Remove ${player.nickname}`}>Remove</button>
+            <button ref={keepBtn} className="min-h-10 rounded-full border-2 border-ink bg-paper px-3 py-1 text-sm font-extrabold" onClick={() => setConfirm(false)} aria-label={`Keep ${player.nickname}`}>Keep</button>
           </span>
         ) : (
           <button
-            className="absolute right-1.5 top-1.5 grid size-9 place-items-center rounded-full border-2 border-ink bg-paper text-lg font-extrabold leading-none transition-colors hover:bg-berry hover:text-white sm:size-8"
+            ref={kickBtn}
+            className="absolute right-1.5 top-1.5 grid size-9 place-items-center rounded-full after:absolute after:-inset-1 after:content-[''] border-2 border-ink bg-paper text-lg font-extrabold leading-none transition-colors hover:bg-berry hover:text-white sm:size-8"
             onClick={() => setConfirm(true)}
             aria-label={`Remove ${player.nickname}`}
             title={`Remove ${player.nickname}`}
@@ -327,7 +351,7 @@ function PlayerCard({ player, leaving, isMe, isHost, canKick, onKick }: {
         )
       )}
       <span key={player.ready ? "r" : "n"} className={player.ready ? "hop" : ""}>
-        <Sprite sprite={player.sprite} color={player.color} size={64} bounce={!leaving} className="sm:size-[72px]" />
+        <Sprite sprite={player.sprite} color={player.color} size={64} bounce={!leaving} className="sm:size-[72px]" title="" />
       </span>
       <span className="max-w-full truncate font-display text-lg font-semibold">{player.nickname}</span>
       <span className="flex gap-1 text-xs font-extrabold">

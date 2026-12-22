@@ -120,7 +120,7 @@ export function GameStage({ api, players, myId, isHost, hostNote, onChangeGame, 
           Watching:
           {watchers.map((p) => (
             <span key={p.playerId} className="flex items-center gap-1 rounded-full border-2 border-line bg-paper py-0.5 pl-0.5 pr-2">
-              <Sprite sprite={p.sprite} color={p.color} size={20} />{p.playerId === myId ? "You" : p.nickname}
+              <Sprite sprite={p.sprite} color={p.color} size={20} title="" />{p.playerId === myId ? "You" : p.nickname}
             </span>
           ))}
         </footer>
@@ -258,9 +258,10 @@ function SeatChip({ seat, wins, showWins, isMe, online, turn }: { seat: Seat; wi
       style={{ background: `color-mix(in srgb, ${hex} ${isMe || turn ? 34 : 16}%, var(--color-paper))`, ["--tw-ring-color" as string]: hex }}
       title={turn ? `${isMe ? "Your" : `${seat.nickname}'s`} turn` : undefined}
     >
-      <Sprite sprite={seat.sprite} color={seat.color} size={26} bounce={turn} className={online ? "" : "opacity-40 grayscale"} />
+      <Sprite sprite={seat.sprite} color={seat.color} size={26} bounce={turn} className={online ? "" : "opacity-40 grayscale"} title="" />
       <span className="max-w-[7rem] truncate">{isMe ? "You" : seat.nickname}</span>
-      {showWins && <b className="ml-0.5 tabular-nums">{wins}</b>}
+      {showWins && <b className="ml-0.5 tabular-nums"><span className="sr-only">, wins: </span>{wins}</b>}
+      {(turn || !online) && <span className="sr-only">{turn ? (isMe ? ", your turn" : ", their turn") : ""}{online ? "" : ", offline"}</span>}
     </span>
   );
 }
@@ -274,7 +275,7 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
       className={`card flex items-center gap-2 p-2 transition-transform sm:p-3 ${align === "right" ? "flex-row-reverse text-right" : ""} ${turn ? "-translate-y-0.5 ring-4" : ""}`}
       style={{ background: `color-mix(in srgb, ${hex} ${turn ? 34 : 14}%, var(--color-paper))`, ["--tw-ring-color" as string]: hex }}
     >
-      <Sprite sprite={seat.sprite} color={seat.color} size={44} bounce={turn} className={online ? "" : "opacity-40 grayscale"} />
+      <Sprite sprite={seat.sprite} color={seat.color} size={44} bounce={turn} className={online ? "" : "opacity-40 grayscale"} title="" />
       <div className="min-w-0 flex-1">
         <div className="truncate font-display text-lg font-semibold leading-tight">{seat.nickname}</div>
         <div className="text-xs font-extrabold text-ink-soft">
@@ -292,6 +293,24 @@ function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver,
   onNext: () => void; onRematch: () => void; onChangeGame: () => void; onEnd: () => void;
 }) {
   const [hidden, setHidden] = useState(false);
+  const card = useRef<HTMLDivElement>(null);
+  const reopen = useRef<HTMLButtonElement>(null);
+  // Focus follows the result: into the card when it shows, onto
+  // "Show result" when it's tucked away. Esc tucks it away to look at the board.
+  useEffect(() => {
+    if (hidden) { reopen.current?.focus({ preventScroll: true }); return; }
+    // The card, not its first button: an Enter still on its way from a word game mustn't hit "Rematch".
+    card.current?.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      // Another dialog on top (the game picker after "Change game") handles its own Esc.
+      const other = (document.activeElement as HTMLElement | null)?.closest("[role=dialog]");
+      if (other && !other.contains(card.current)) return;
+      setHidden(true);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [hidden]);
   const roundWinner = seats.find((s) => s.playerId === winner) ?? null;
   // A tied match has no star, even if someone took the last round.
   const star = matchOver && bestOf > 1 ? champion : roundWinner;
@@ -314,7 +333,7 @@ function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver,
 
   if (hidden) {
     return (
-      <button className="btn btn-primary btn-small pop-in fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-30" onClick={() => setHidden(false)}>
+      <button ref={reopen} className="btn btn-primary btn-small pop-in min-h-11 fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] right-3 z-30" onClick={() => setHidden(false)}>
         {isHost ? "What's next?" : "Show result"}
       </button>
     );
@@ -322,7 +341,7 @@ function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver,
   return (
     <div className="result-backdrop fixed inset-0 z-30 grid place-items-center bg-ink/40 p-4" role="dialog" aria-modal="true" aria-labelledby="result-title">
       {iWon && <Confetti />}
-      <div className="card pop-in w-full max-w-sm p-6 text-center">
+      <div ref={card} tabIndex={-1} className="card pop-in w-full max-w-sm p-6 text-center outline-none">
         <div className="mb-2 flex flex-wrap justify-center gap-2">
           {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : (team ?? seats).map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
         </div>
@@ -345,7 +364,7 @@ function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver,
           ) : (
             <p className="font-display text-ink-soft">{hostNote ?? (iAmIn ? "Waiting for the host…" : "The host picks what's next.")}</p>
           )}
-          <button className="text-sm font-bold text-ink-soft underline" onClick={() => setHidden(true)}>See the board</button>
+          <button className="-mb-2 min-h-11 text-sm font-bold text-ink-soft underline" onClick={() => setHidden(true)} aria-keyshortcuts="Escape">See the board</button>
         </div>
       </div>
     </div>
