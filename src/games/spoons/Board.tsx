@@ -207,12 +207,13 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   return (
     <div className="flex flex-col gap-3">
       <CardMotion />
-      <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-2 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3"}`}>
+      <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-3 sm:grid-cols-4" : order.length >= 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3"}`}>
         {order.map((seat) => (
           <SeatBox key={seat} seat={seats[seat]} name={name(seat)} turn={false} dim={!state.alive[seat]} tags={tags(seat)} compact={crowded}>
             {c.includes(seat) && live && (
               <div className="flex items-center gap-1 text-xs font-bold text-ink-soft">
-                {state.hands[seat].length ? <span className="flex">{state.hands[seat].map((id, i) => <span key={id} className={i ? "-ml-5 sm:-ml-7" : ""}><CardBack size="xs" /></span>)}</span> : null}
+                {/* Everyone always holds four, so on a phone the backs are just clutter. */}
+                {state.hands[seat].length ? <span className="hidden sm:flex">{state.hands[seat].map((id, i) => <span key={id} className={i ? "-ml-5 sm:-ml-7" : ""}><CardBack size="xs" /></span>)}</span> : null}
                 {/* Once a spoon is gone, a pile-up would point at whoever took it, so the counts go quiet. */}
                 {!state.grabbed.length && (c[0] === seat ? 0 : state.queues[seat]?.length ?? 0) > 0 && <span>+{state.queues[seat].length} waiting</span>}
               </div>
@@ -221,7 +222,7 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
         ))}
       </div>
 
-      <div className="card flex flex-col items-center gap-3 bg-butter/60 px-3 py-4">
+      <div className="card flex flex-col items-center gap-2 bg-butter/60 px-3 py-3 sm:gap-3 sm:py-4">
         <div className="flex flex-wrap items-center justify-center gap-2" aria-label={live ? `${spoons - state.grabbed.length} of ${spoons} spoons left` : "Spoons"}>
           {Array.from({ length: live ? spoons : Math.max(spoons, state.grabbed.length) }, (_, i) => {
             const holder = state.grabbed[i];
