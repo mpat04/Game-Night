@@ -187,7 +187,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           const have = lane?.cards.length ?? 0;
           return {
             key: t, tone: i === 0 ? "primary" as const : undefined, run: () => doPlay({ trade: t }),
-            label: tradeLabel(t, have, i > 0, def.kind === "stall" ? "Open it: " : ""),
+            label: tradeLabel(t, have, i > 0 && options.length > 3, def.kind === "stall" ? "Open it: " : ""),
           };
         }),
       }];
@@ -271,9 +271,9 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     text = "Moving a cart is free.";
     groups = [{
       choices: [
-        ...tradesFor(d).filter((t) => t !== at.trade).map((t): Choice => {
+        ...tradesFor(d).filter((t) => t !== at.trade).map((t, _, to): Choice => {
           const have = state.lanes[me].find((l) => l.trade === t && l.cards.length < TRADES[t].size)?.cards.length ?? 0;
-          return { key: t, tone: have ? "primary" : undefined, label: tradeLabel(t, have, true), run: () => { sendMove({ t: "shift", id: cart, trade: t }); clear(); } };
+          return { key: t, tone: have ? "primary" : undefined, label: tradeLabel(t, have, to.length > 3, to.length > 3 ? "" : "Move to "), run: () => { sendMove({ t: "shift", id: cart, trade: t }); clear(); } };
         }),
         { key: "back", label: "Leave it here", run: clear },
       ],
