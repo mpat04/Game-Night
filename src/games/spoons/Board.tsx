@@ -14,6 +14,9 @@ import { CARDS, LETTERS, chain, frontOf, isSet, spoonCount, type Ev, type Move, 
 
 type Props = BoardProps<State, Move, Seat[]>;
 
+/** For tap timing in event handlers. */
+const clock = () => performance.now();
+
 export function Board(props: Props) {
   return <SpoonsBoard key={props.roundKey} {...props} />;
 }
@@ -116,7 +119,14 @@ function SpoonsBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const fourKind = isSet(myFaces);
   const arrival = useArrivals(myIds, state.deal);
 
-  const pass = (give: number) => { if (canPass && front !== null) sendMove({ t: "pass", front, give }); };
+  // A quick double-tap on a hand card would swap the card that just landed there straight back out.
+  const justIn = useRef({ id: -1, at: 0 });
+  const pass = (give: number) => {
+    if (!canPass || front === null) return;
+    if (give === justIn.current.id && clock() - justIn.current.at < 400) return;
+    if (give !== front) justIn.current = { id: front, at: clock() };
+    sendMove({ t: "pass", front, give });
+  };
   const grab = () => {
     if (!inHand || haveSpoon || state.phase !== "play" || dealerAway) return;
     // A false reach costs a moment, so hammering the button doesn't replace watching the table.
