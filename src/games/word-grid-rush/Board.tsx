@@ -29,7 +29,11 @@ const CSS = `
 .wgr-bad { animation: wgr-bad .3s ease-in-out; }
 @keyframes wgr-tick { 0%,100%{transform:scale(1)} 50%{transform:scale(1.18)} }
 .wgr-hurry { animation: wgr-tick 1s ease-in-out infinite; display:inline-block; }
-@media (prefers-reduced-motion: reduce) { .wgr-on,.wgr-good,.wgr-bad,.wgr-hurry { animation: none; } }
+@keyframes wgr-count { 0%{transform:scale(1.6); opacity:0} 25%{transform:scale(1); opacity:.5} 100%{transform:scale(.9); opacity:.25} }
+.wgr-count { animation: wgr-count 1s ease-out both; opacity:.35; -webkit-text-stroke: .02em var(--color-paper); }
+@keyframes wgr-stamp { 0%{transform:scale(2) rotate(-10deg); opacity:0} 60%{transform:scale(.94) rotate(-4deg); opacity:1} 100%{transform:scale(1) rotate(-4deg)} }
+.wgr-stamp { animation: wgr-stamp .4s cubic-bezier(.2,.9,.3,1.2) both; transform: rotate(-4deg); }
+@media (prefers-reduced-motion: reduce) { .wgr-on,.wgr-good,.wgr-bad,.wgr-hurry,.wgr-count,.wgr-stamp { animation: none; } }
 `;
 
 function load(key: string): Saved | null {
@@ -40,7 +44,7 @@ const face = (t: string) => (t === "qu" ? "Qu" : t.toUpperCase());
 const scoreOf = (words: string[]) => words.reduce((s, w) => s + pointsFor(w), 0);
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online }: BoardProps<State, Move, Seats>) {
+export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online, holdResult }: BoardProps<State, Move, Seats>) {
   const { size, tiles, minLen } = state;
   // (Two players get the taller seat cards above the board, so the grid leaves room for them.)
   const playing = mySeat !== null;
@@ -90,6 +94,21 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
     const t = setTimeout(() => setSure(false), 3000);
     return () => clearTimeout(t);
   }, [sure]);
+
+  // "Time's up!" gets a moment on screen before the result card covers the grid.
+  const [stamp, setStamp] = useState(false);
+  const [wasUp, setWasUp] = useState(timeUp);
+  if (wasUp !== timeUp) {
+    setWasUp(timeUp);
+    if (timeUp && playing) setStamp(true);
+  }
+  useEffect(() => {
+    if (!stamp) return;
+    const t = setTimeout(() => setStamp(false), 1400);
+    return () => clearTimeout(t);
+  }, [stamp]);
+  useEffect(() => { holdResult?.(stamp); }, [stamp, holdResult]);
+  useEffect(() => () => holdResult?.(false), [holdResult]);
 
   const referee = refereeOf(seats, online);
   const closeRef = useRef(false);
@@ -375,6 +394,20 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
                   </div>
                 );
               })}
+              {!outcome && left > 0 && left <= 5000 && (
+                <div className="pointer-events-none absolute inset-0 grid place-items-center" aria-hidden>
+                  <span key={Math.ceil(left / 1000)} className="wgr-count font-display font-bold tabular-nums text-berry-dark" style={{ fontSize: "48cqw" }}>
+                    {Math.ceil(left / 1000)}
+                  </span>
+                </div>
+              )}
+              {(stamp || (!outcome && playing && timeUp)) && (
+                <div className="pointer-events-none absolute inset-0 grid place-items-center bg-ink/15" aria-hidden>
+                  <span className="wgr-stamp rounded-2xl border-[3px] border-ink bg-butter px-5 py-2 font-display font-bold" style={{ fontSize: "13cqw", boxShadow: "0 5px 0 var(--color-ink)" }}>
+                    Time&apos;s up!
+                  </span>
+                </div>
+              )}
               {lit.length > 1 && (
                 <svg className="pointer-events-none absolute inset-0 h-full w-full" viewBox={`0 0 ${size} ${size}`} aria-hidden>
                   <polyline

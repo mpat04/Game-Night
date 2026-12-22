@@ -315,7 +315,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
     if (stickMode) return `Tap a card you think is ${topFace ? withArticle(topFace) : "a match"}. Wrong guess = penalty card.`;
     if (!myTurn) {
       const who = name(state.turn);
-      if (state.step === "power" && state.power) return `${who}: ${POWER_TEXT[state.power.kind].toLowerCase()}.`;
+      if (state.step === "power" && state.power) return `${who} ${THEIR_POWER[state.power.kind]}…`;
       if (state.step === "decide") return `${who} is deciding whether to swap…`;
       if (state.step === "drawn") return `${who} drew a card…`;
       return `${who}'s turn.`;
@@ -416,7 +416,14 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const needHand = !amOut && me !== null && ((state.phase === "setup" && !state.ready[me]) || myTurn || !!giving);
   useEffect(() => {
     if (!needHand) return;
-    const t = setTimeout(() => handRef.current?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" }), 350);
+    const t = setTimeout(() => {
+      const el = handRef.current;
+      if (!el) return;
+      // Leave the page alone when the hand is already in view (give or take its footnote).
+      const r = el.getBoundingClientRect();
+      if (r.top >= 0 && r.bottom <= window.innerHeight + 32) return;
+      el.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "auto" : "smooth" });
+    }, 350);
     return () => clearTimeout(t);
   }, [needHand]);
 
@@ -424,6 +431,11 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
   const banner = useCambioBanner(state, name);
 
   const ranked = over ? standings(state) : [];
+  // A short "what just happened" line on the table, so nobody has to scroll down to the log.
+  const prompted = last?.k === "draw" && last.from === "deck" && state.step === "drawn" && last.by === state.turn;
+  const recapLine = last && !prompted && state.phase !== "setup" ? recap(state.log, name) : null;
+  // Whose move we're waiting on, shown as their sprite beside the prompt.
+  const waitingOn = !play || dealerAway ? null : state.give ? (state.give.by === me ? null : state.give.by) : state.pending?.kind === "stick" ? state.pending.by : myTurn || stickMode ? null : state.turn;
 
   return (
     <div ref={rootRef} className="flex flex-col gap-3">
@@ -431,17 +443,24 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       {banner}
 
       {/* Other players */}
-      <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-3 sm:grid-cols-4" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>{order.map(seatBox)}</div>
+      <div className={`grid gap-1.5 sm:gap-2 ${crowded ? "grid-cols-3 sm:grid-cols-4" : order.length >= 3 ? "grid-cols-3" : "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4"}`}>{order.map(seatBox)}</div>
 
+      <div className={`grid gap-3 ${me !== null ? "lg:grid-cols-2" : ""}`}>
       {/* Table */}
-      <div className="card relative flex flex-col items-center gap-3 bg-mintbg/60 px-3 py-4">
+      <div className="card relative flex flex-col items-center justify-center gap-2 bg-mintbg/60 px-3 py-3 sm:gap-3 sm:py-4">
         {turnsLeft !== null && state.caller !== null && (
           <div className="pop-in rounded-full border-2 border-ink bg-berry px-3 py-0.5 text-xs font-extrabold text-white sm:absolute sm:left-3 sm:top-3">
             Final round · {turnsLeft} turn{turnsLeft === 1 ? "" : "s"} left
           </div>
         )}
         {pile}
-        <p className="min-h-[2.5rem] max-w-xl text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">{prompt}</p>
+        {recapLine && (
+          <p key={last!.n} className="toast-in max-w-xl rounded-full bg-paper/80 px-3 py-0.5 text-center text-sm font-semibold text-ink-soft">{recapLine}</p>
+        )}
+        <p className="flex min-h-[2.5rem] max-w-xl items-center justify-center gap-1.5 text-center font-display text-base font-semibold sm:text-lg" aria-live="polite">
+          {waitingOn !== null && <Sprite sprite={seats[waitingOn].sprite} color={seats[waitingOn].color} size={24} bounce className="shrink-0" />}
+          <span>{prompt}</span>
+        </p>
         {buttons.length > 0 && <div className="flex flex-wrap items-center justify-center gap-2">{buttons}</div>}
       </div>
 
@@ -453,6 +472,7 @@ function CambioBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           {!over && <p className="text-center text-xs font-semibold text-ink-soft">Top row: far cards · Bottom row: the two you peeked at the start{state.hands[me].length > HAND ? " · Extras: penalty cards" : ""}</p>}
         </div>
       )}
+      </div>
 
       {over && ranked.length > 0 && (
         <div className="card flex flex-col gap-1.5 p-3">
@@ -643,10 +663,10 @@ function describe(e: Ev, name: (s: number) => string): string {
   const their = (seat: number) => (name(seat) === "You" ? "your" : `${name(seat)}'s`);
   switch (e.k) {
     case "draw": return e.from === "deck" ? `${who} drew a card.` : `${who} took ${faceLabel(e.face!)} from the discards.`;
-    case "swap": return `${who} swapped a card into slot ${e.slot + 1}.`;
+    case "swap": return `${who} swapped ${e.face ? faceLabel(e.face) : "a card"} into ${SPOTS[e.slot] ? `the ${SPOTS[e.slot]} spot` : "a penalty spot"}.`;
     case "discard": return `${faceLabel(e.face)} hit the discard pile.`;
     case "power":
-      if (e.power === "peek") return `${who} peeked at one of ${their(e.by)} cards.`;
+      if (e.power === "peek") return `${who} peeked at one of ${who === "You" ? "your" : "their"} own cards.`;
       if (e.power === "spy") return `${who} spied on one of ${their(e.picks[0].seat)} cards.`;
       if (e.power === "blind") return `${who} blind-swapped cards with ${name(e.picks.find((p) => p.seat !== e.by)?.seat ?? e.by)}.`;
       return `${who} looked at two cards and ${e.swapped ? "swapped them" : "kept them"}.`;
@@ -664,6 +684,31 @@ function describe(e: Ev, name: (s: number) => string): string {
     case "reshuffle": return "The discards were shuffled into a new deck.";
     case "final": return e.why === "deck" ? "The deck ran out. Count them up!" : e.why === "alone" ? "Not enough players left. Count them up!" : "Final turns done. Count them up!";
   }
+}
+
+/** Another player's power, as it reads while they use it. */
+const THEIR_POWER: Record<keyof typeof POWER_TEXT, string> = {
+  peek: "is peeking at one of their own cards",
+  spy: "is spying on someone's card",
+  blind: "is blind-swapping a card with someone",
+  look: "is looking at two cards, maybe to swap them",
+};
+
+const SPOTS = ["top-left", "top-right", "bottom-left", "bottom-right"];
+
+/** The latest event, folding "drew/swapped" + "discarded" into one line. */
+function recap(log: State["log"], name: (s: number) => string): string {
+  const e = log[log.length - 1];
+  const prev = log[log.length - 2];
+  if (e.k === "discard" && prev && prev.n === e.n - 1 && "by" in prev && prev.by === e.by) {
+    const who = name(e.by);
+    if (prev.k === "swap") {
+      const spot = SPOTS[prev.slot] ? `${who === "You" ? "your" : "their"} ${SPOTS[prev.slot]} card` : "a penalty spot";
+      return `${who} put ${prev.face ? faceLabel(prev.face) : "the drawn card"} in ${spot} and threw out ${faceLabel(e.face)}.`;
+    }
+    if (prev.k === "draw" && prev.from === "deck") return `${who} drew ${faceLabel(e.face)} and threw it away.`;
+  }
+  return describe(e, name);
 }
 
 /** "a 7", "an 8", "an A", "a Joker". */

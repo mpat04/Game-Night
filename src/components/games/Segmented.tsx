@@ -30,7 +30,7 @@ export function Segmented({ label, help, options, value, many = false, onChange 
               type="button"
               aria-pressed={on}
               onClick={() => choose(o)}
-              className={`rounded-xl border-[3px] border-ink px-3 py-1.5 font-display font-semibold transition-transform active:translate-y-0.5 ${
+              className={`min-h-11 rounded-xl border-[3px] border-ink px-3 py-1.5 font-display font-semibold transition-transform active:translate-y-0.5 ${
                 on ? "bg-butter shadow-[0_3px_0_var(--color-ink)]" : "bg-paper text-ink-soft hover:text-ink"
               }`}
             >
@@ -39,7 +39,7 @@ export function Segmented({ label, help, options, value, many = false, onChange 
           );
         })}
         {many && !all && (
-          <button type="button" className="px-2 py-1.5 text-sm font-bold text-ink-soft underline" onClick={() => onChange(options.map((o) => String(o.value)).join(","))}>
+          <button type="button" className="min-h-11 px-2 py-1.5 text-sm font-bold text-ink-soft underline" onClick={() => onChange(options.map((o) => String(o.value)).join(","))}>
             Turn all on
           </button>
         )}

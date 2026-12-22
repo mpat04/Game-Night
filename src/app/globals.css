@@ -5,16 +5,28 @@
   --color-cream: #fff6ea;
   --color-paper: #fffdf8;
   --color-ink: #3d2c3e;
-  --color-ink-soft: #7a6676;
+  --color-ink-soft: #725e6e; /* 4.5:1+ on every pastel card tint */
   --color-line: #ead9c6;
   --color-berry: #f25f7a;
-  --color-berry-dark: #d9435f;
+  /* Deep enough for 4.5:1 text on paper and cream. */
+  --color-berry-dark: #c43d58;
+  /* Primary button fill: white label at 4.6:1, still a bright raspberry. */
+  --color-berry-deep: #d33a5a;
   --color-mintbg: #d8f5e9;
   --color-butter: #ffe8a3;
   --color-sky-soft: #dbeeff;
   --font-display: var(--font-fredoka), ui-rounded, system-ui, sans-serif;
   --font-sans: var(--font-nunito), ui-rounded, system-ui, sans-serif;
   --radius-chunk: 1.25rem;
+}
+
+/* Keyboard focus: a chunky ink ring that shows on every pastel. Mouse/touch taps don't get it.
+   In the base layer so a utility (outline-none on a focused heading) can still opt out. */
+@layer base {
+  :focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
+  }
 }
 
 html,
@@ -49,7 +61,7 @@ body {
     box-shadow: 0 1px 0 var(--color-ink);
   }
   .btn-primary {
-    @apply bg-berry text-white;
+    @apply bg-berry-deep text-white;
   }
   .btn-secondary {
     @apply bg-paper text-ink;
@@ -62,7 +74,7 @@ body {
     box-shadow: 0 3px 0 var(--color-ink);
   }
   .input {
-    @apply w-full rounded-2xl border-[3px] border-ink bg-paper px-4 py-3 font-display text-xl outline-none placeholder:text-ink-soft/60 focus:ring-4 focus:ring-berry/30;
+    @apply w-full rounded-2xl border-[3px] border-ink bg-paper px-4 py-3 font-display text-xl outline-none placeholder:text-ink-soft/70 focus:ring-4 focus:ring-berry/45 focus-visible:border-berry-dark;
   }
 }
 

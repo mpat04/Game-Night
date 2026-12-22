@@ -7,6 +7,7 @@ type Props = {
   size?: number;
   bounce?: boolean;
   className?: string;
+  /** What a screen reader hears. Defaults to the creature's name; "" marks it decorative (next to a name, say). */
   title?: string;
 };
 
@@ -38,8 +39,7 @@ export function Sprite({ sprite, color, size = 64, bounce = false, className = "
       height={size}
       shapeRendering="crispEdges"
       className={`${bounce ? "sprite-bounce" : ""} ${className}`}
-      role="img"
-      aria-label={title ?? s.name}
+      {...(title === "" ? { "aria-hidden": true } : { role: "img", "aria-label": title ?? s.name })}
     >
       {rects}
     </svg>
