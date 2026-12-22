@@ -1,3 +1,4 @@
+import { botSeats } from "../shared/cards/seats";
 import type { GameDefinition } from "../types";
 import { Thumbnail } from "./art";
 import { Board } from "./Board";
@@ -12,9 +13,11 @@ export const fleetHunt: GameDefinition<State, Move> = {
     "Take turns firing at a cell of their waters: hit or splash?",
     "Sonar pings tell you how many ship cells hide in the 3×3 around a cell.",
     "Sink every ship to win.",
+    "Playing alone? You hunt the computer's fleet.",
   ],
   accent: "#22B8CF",
   minutes: "8–15 min",
+  players: { min: 1, max: 2 },
   settings: [
     {
       key: "grid",
@@ -47,6 +50,7 @@ export const fleetHunt: GameDefinition<State, Move> = {
   apply,
   outcome,
   turnOf,
+  extraSeats: botSeats,
   Board,
   Thumbnail,
 };

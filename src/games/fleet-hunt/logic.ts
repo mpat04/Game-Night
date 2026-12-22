@@ -2,6 +2,8 @@
 // Ship positions never enter the shared state; each defender answers shots from
 // its own private layout (sessionStorage) and only the results are recorded.
 
+import { makeRng } from "../rng";
+import { isBot } from "../shared/cards/seats";
 import type { InitContext, Outcome, Settings } from "../types";
 
 export type Seat = 0 | 1;
@@ -47,7 +49,9 @@ export type Move =
   | { type: "sonar"; x: number; y: number }
   | { type: "report"; x: number; y: number; hit: boolean; sunk?: { cells: Cell[] }; allSunk?: boolean }
   | { type: "sonarReport"; count: number }
-  | { type: "timeout"; turn: number };
+  | { type: "timeout"; turn: number }
+  /** Solo play: the human's device plays the computer's move (`move` is applied as the computer's). */
+  | { type: "bot"; move: Move };
 
 export const FLEETS: Record<number, number[]> = { 8: [4, 3, 3, 2], 10: [5, 4, 3, 3, 2] };
 const NAMES: Record<number, string[]> = {
@@ -64,18 +68,22 @@ export function gridSize(settings: Settings) {
 }
 
 export function init(ctx: InitContext): State {
+  // Solo: the computer takes the second seat, has its fleet out already, and the seed picks who shoots first.
+  const solo = ctx.players.length < 2;
+  const players: [string, string] = solo ? [ctx.players[0], "bot:1"] : [ctx.players[0], ctx.players[1]];
+  const first: Seat = solo ? (makeRng(ctx.seed ^ 0x5eaf).int(2) as Seat) : ctx.first;
   const size = gridSize(ctx.settings);
   const sonar = Math.max(0, Math.min(3, Number(ctx.settings.sonar ?? 1) || 0));
   const empty = (): Waters => ({ shots: [], pings: [], sunk: [] });
   return {
-    players: ctx.players,
+    players,
     size,
     fleet: FLEETS[size],
     again: ctx.settings.again === true,
     phase: "place",
-    ready: [false, false],
-    first: ctx.first,
-    turn: ctx.first,
+    ready: [false, solo],
+    first,
+    turn: first,
     turnNo: 0,
     pending: null,
     waters: [empty(), empty()],
@@ -207,6 +215,13 @@ export function apply(state: State, move: Move, by: string): State | null {
   const battle = state.phase === "battle" && state.winner === null;
 
   switch (move.type) {
+    case "bot": {
+      // Any seated human may play the computer's moves; the computer itself never sends.
+      const bot = state.players.find(isBot);
+      const inner = move.move;
+      if (!bot || isBot(by) || !inner || typeof inner !== "object" || inner.type === "bot" || inner.type === "ready") return null;
+      return apply(state, inner, bot);
+    }
     case "ready": {
       if (state.phase !== "place" || state.ready[seat]) return null;
       const ready = setPair(state.ready, seat, true);
@@ -288,4 +303,49 @@ export function outcome(state: State): Outcome | null {
 
 export function turnOf(state: State): string | null {
   return state.phase === "battle" && state.winner === null ? state.players[state.turn] : null;
+}
+
+// ---- computer opponent -------------------------------------------------------
+
+/** The computer's hidden fleet: fixed by the round's seed, so a refresh can't lose it. */
+export function botLayout(state: State, seed: number): Ship[] {
+  return randomLayout(state.size, state.fleet, makeRng((seed ^ 0xb07f1ee7) >>> 0).next);
+}
+
+/** Hunt then target: chase open hits along their line, otherwise search a checkerboard. */
+export function botShot(state: State, w: Waters, rand: () => number): Cell | null {
+  const n = state.size;
+  const shot = new Set(w.shots.map((s) => `${s.x},${s.y}`));
+  const sunkCells = new Set(w.sunk.flatMap((k) => k.cells.map(([x, y]) => `${x},${y}`)));
+  const free = (x: number, y: number) => x >= 0 && y >= 0 && x < n && y < n && !shot.has(`${x},${y}`);
+  const open = w.shots.filter((s) => s.hit && !sunkCells.has(`${s.x},${s.y}`));
+  const pickOf = (cells: Cell[]) => (cells.length ? cells[Math.floor(rand() * cells.length)] : null);
+  if (open.length) {
+    const isOpen = (x: number, y: number) => open.some((h) => h.x === x && h.y === y);
+    // Two hits side by side: keep going along that line.
+    const ends: Cell[] = [];
+    for (const h of open) {
+      for (const [dx, dy] of [[1, 0], [0, 1]] as const) {
+        if (!isOpen(h.x + dx, h.y + dy)) continue;
+        let a = 0; while (isOpen(h.x - dx * (a + 1), h.y - dy * (a + 1))) a++;
+        let b = 1; while (isOpen(h.x + dx * (b + 1), h.y + dy * (b + 1))) b++;
+        const lo: Cell = [h.x - dx * (a + 1), h.y - dy * (a + 1)];
+        const hi: Cell = [h.x + dx * (b + 1), h.y + dy * (b + 1)];
+        if (free(...lo)) ends.push(lo);
+        if (free(...hi)) ends.push(hi);
+      }
+    }
+    const e = pickOf(ends);
+    if (e) return e;
+    const around: Cell[] = [];
+    for (const h of open) for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (free(h.x + dx, h.y + dy)) around.push([h.x + dx, h.y + dy]);
+    const a = pickOf(around);
+    if (a) return a;
+  }
+  const all: Cell[] = [];
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (free(x, y)) all.push([x, y]);
+  // Ships rarely touch, so cells next to a sunk ship are poor bets; a checkerboard finds every ship of 2+.
+  const nearSunk = (x: number, y: number) => [-1, 0, 1].some((dx) => [-1, 0, 1].some((dy) => sunkCells.has(`${x + dx},${y + dy}`)));
+  const good = all.filter(([x, y]) => (x + y) % 2 === 0 && !nearSunk(x, y));
+  return pickOf(rand() < 0.15 || !good.length ? all : good);
 }
