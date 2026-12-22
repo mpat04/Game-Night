@@ -162,6 +162,12 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
   const hurry = !intro && !revealed && secs <= 5;
   const gained = pointsFor(state, q, myId);
   const last = q === state.questions.length - 1;
+  // After the reveal: where I stand (ties share a place).
+  const table = revealed && playing && !solo ? standings(state) : [];
+  const myScore = table.find((r) => r.id === myId)?.score;
+  const placeN = myScore === undefined ? 0 : table.findIndex((r) => r.score === myScore) + 1;
+  const place = placeN ? ordinal(placeN) : "";
+  const tied = myScore !== undefined && table.filter((r) => r.score === myScore).length > 1;
 
   return (
     <>
@@ -171,7 +177,7 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
       </div>
 
       <section className="card overflow-hidden" style={{ background: tint(cat.color, 18) }}>
-        <div className="flex min-h-[9.5rem] flex-col items-center justify-center gap-2 px-4 py-4 text-center sm:min-h-[11rem] sm:px-8">
+        <div className="flex min-h-[9.5rem] flex-col items-center justify-center gap-2 px-4 py-4 text-center sm:min-h-[11rem] sm:px-8 [@media(max-height:700px)]:min-h-[7rem] [@media(max-height:700px)]:gap-1 [@media(max-height:700px)]:py-2.5">
           {intro ? (
             <div className="ts-slide flex flex-col items-center gap-2">
               <span className="font-display text-4xl font-bold sm:text-5xl">{cat.label}</span>
@@ -180,7 +186,7 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
           ) : (
             <>
               <span className="text-sm font-bold text-ink-soft">{cat.label} · {LEVEL_LABEL[question.level]}</span>
-              <h2 className="ts-slide text-balance font-display text-2xl font-bold leading-tight sm:text-3xl">{question.text}</h2>
+              <h2 className="ts-slide text-balance font-display text-2xl font-bold leading-tight sm:text-3xl [@media(max-height:700px)]:text-xl">{question.text}</h2>
             </>
           )}
         </div>
@@ -198,10 +204,16 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
             {playing && <span className="hidden text-sm [@media(hover:hover)_and_(pointer:fine)]:inline">Keys 1–4 or A–D work too</span>}
           </span>
         ) : revealed ? (
-          playing ? (
-            gained ? <span className="ts-pop rounded-full border-[3px] border-ink bg-mintbg px-3 tabular-nums">Correct! +{fmt(gained)}</span>
-              : <span>{mine ? "Not this time." : "Time ran out."} {mine ? "No points lost." : ""}</span>
-          ) : <span>The answer is {question.choices[question.answer]}.</span>
+          <span className="flex flex-col items-center leading-tight">
+            {playing ? (
+              gained ? <span className="ts-pop rounded-full border-[3px] border-ink bg-mintbg px-3 tabular-nums">Correct! +{fmt(gained)}</span>
+                : <span>{mine ? "Not this time." : "Time ran out."} {mine ? "No points lost." : ""}</span>
+            ) : <span>The answer is {question.choices[question.answer]}.</span>}
+            <span className="ts-in text-sm font-bold text-ink-soft tabular-nums" style={{ animationDelay: "500ms" }}>
+              {place ? `You're ${place}${tied ? " (tied)" : ""} · ` : ""}
+              {solo ? "" : `${last ? "Final scores" : "Next question"} in ${Math.max(1, Math.ceil(((revealAt ?? now) + REVEAL_MS - now) / 1000))}s`}
+            </span>
+          </span>
         ) : mine ? (
           <span className="text-ink-soft">
             Locked in. Waiting for the others…
@@ -217,9 +229,9 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
         )}
       </div>
 
-      <div className="grid gap-2.5 sm:grid-cols-2">
+      <div className="grid gap-2.5 sm:grid-cols-2 [@media(max-height:700px)]:gap-2">
         {question.choices.map((text, i) => intro ? (
-          <div key={i} aria-hidden className="min-h-[3.75rem] rounded-2xl border-[3px] border-dashed border-line sm:min-h-[4.5rem]" />
+          <div key={i} aria-hidden className="min-h-[3.75rem] rounded-2xl border-[3px] border-dashed border-line sm:min-h-[4.5rem] [@media(max-height:700px)]:min-h-[3rem]" />
         ) : (
           <Choice key={i} index={i} text={text} delay={180 + i * 70} disabled={!canAnswer} onPick={() => pick(i)}
             picked={mine?.choice === i} revealed={revealed} right={question.answer === i}
@@ -239,6 +251,8 @@ function Round({ state, seats, myId, mySeat, online, sendMove, roundKey }: Props
     </>
   );
 }
+
+const ordinal = (n: number) => `${n}${n % 10 === 1 && n % 100 !== 11 ? "st" : n % 10 === 2 && n % 100 !== 12 ? "nd" : n % 10 === 3 && n % 100 !== 13 ? "rd" : "th"}`;
 
 /** Drains from full to empty over `ms`, starting at `from` (which may be in the past after a refresh). */
 function TimerBar({ from, ms, color }: { from: number; ms: number; color: string }) {
@@ -260,7 +274,7 @@ function Choice({ index, text, delay, disabled, picked, revealed, right, pickers
   return (
     <button type="button" disabled={disabled} aria-pressed={picked} onClick={onPick} style={picked || revealed ? undefined : { animationDelay: `${delay}ms` }}
       aria-keyshortcuts={`${index + 1} ${LETTERS[index]}`}
-      className={`ts-in flex min-h-[3.75rem] w-full touch-manipulation select-none items-center gap-3 rounded-2xl border-[3px] border-ink px-3 py-2 text-left font-display text-lg font-semibold leading-tight transition-[transform,box-shadow,background-color] duration-100 sm:min-h-[4.5rem] sm:text-xl ${look}`}>
+      className={`ts-in flex min-h-[3.75rem] w-full touch-manipulation select-none items-center gap-3 rounded-2xl border-[3px] border-ink px-3 py-2 text-left font-display text-lg font-semibold leading-tight transition-[transform,box-shadow,background-color] duration-100 sm:min-h-[4.5rem] sm:text-xl [@media(max-height:700px)]:min-h-[3rem] [@media(max-height:700px)]:py-1.5 ${look}`}>
       <span className={`grid size-8 shrink-0 place-items-center rounded-lg border-2 border-ink text-base font-bold ${faded}`} style={{ background: BADGES[index] }} aria-hidden>
         {revealed && right ? "✓" : revealed && picked ? "✕" : LETTERS[index]}
       </span>
