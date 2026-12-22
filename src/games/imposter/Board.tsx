@@ -296,8 +296,9 @@ function CluePanel({ state, seats, myId, speaker, online, onClue }: {
       ) : (
         <p className="flex items-center gap-2 font-display text-lg font-semibold">
           {seat && <Sprite sprite={seat.sprite} color={seat.color} size={34} bounce />}
-          {seat?.nickname ?? "Someone"} is {state.clueMode === "typed" ? "typing" : "saying"} a clue…
-          {!online.includes(speaker) && <span className="text-sm text-ink-soft">(left, skipping soon)</span>}
+          {online.includes(speaker)
+            ? <>{seat?.nickname ?? "Someone"} is {state.clueMode === "typed" ? "typing" : "saying"} a clue…</>
+            : <>{seat?.nickname ?? "Someone"} left. Skipping their turn…</>}
         </p>
       )}
     </div>
