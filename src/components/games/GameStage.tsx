@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Sprite } from "@/components/Sprite";
 import type { GameSessionApi } from "@/games/useGameSession";
 import type { Seat } from "@/games/types";
@@ -17,6 +17,10 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   onLeave?: () => void;
 }) {
   const { session, game, state, outcome, score, actions } = api;
+  // A board can hold the result card back while it plays its own ending (per round).
+  const roundKey = session ? `${session.id}:${session.round}` : "";
+  const [held, setHeld] = useState<string | null>(null);
+  const holdResult = useCallback((hold: boolean) => setHeld(hold ? roundKey : null), [roundKey]);
   if (!session || !game || state === null || !score) return null;
 
   const seats = session.seats;
@@ -38,7 +42,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
   const Board = game.Board;
 
   return (
-    <div key={session.id} className="screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pb-8 pt-3 sm:gap-4 sm:px-4 sm:pt-5">
+    <div key={session.id} className={`screen-in mx-auto flex min-h-dvh max-w-5xl flex-col gap-3 px-3 pt-3 sm:gap-4 sm:px-4 sm:pt-5 ${outcome ? "pb-24" : "pb-8"}`}>
       <header className="flex items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <h1 className="min-w-0 truncate font-display text-2xl font-bold leading-tight sm:text-3xl">{game.name}</h1>
@@ -100,10 +104,11 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           sendMove={actions.sendMove}
           sendSignal={actions.sendSignal}
           onSignal={actions.onSignal}
-          roundKey={`${session.id}:${session.round}`}
+          roundKey={roundKey}
           outcome={outcome}
           opponentOnline={others.every((s) => online(s.playerId))}
           online={onlineIds}
+          holdResult={holdResult}
         />
       </section>
 
@@ -112,17 +117,18 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           Watching:
           {watchers.map((p) => (
             <span key={p.playerId} className="flex items-center gap-1 rounded-full border-2 border-line bg-paper py-0.5 pl-0.5 pr-2">
-              <Sprite sprite={p.sprite} color={p.color} size={20} />{p.nickname}
+              <Sprite sprite={p.sprite} color={p.color} size={20} />{p.playerId === myId ? "You" : p.nickname}
             </span>
           ))}
         </footer>
       )}
 
-      {outcome && (
+      {outcome && held !== roundKey && (
         <ResultCard
-          key={`${session.id}:${session.round}`}
+          key={roundKey}
           seats={table}
           winner={outcome.winner}
+          winners={outcome.winners}
           reason={outcome.reason}
           headline={outcome.headline}
           myId={myId}
@@ -276,8 +282,8 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
   );
 }
 
-function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
-  seats: Seat[]; winner: string | null; reason?: string; headline?: string; myId: string; matchOver: boolean; champion: Seat | null;
+function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
+  seats: Seat[]; winner: string | null; winners?: string[]; reason?: string; headline?: string; myId: string; matchOver: boolean; champion: Seat | null;
   wins: number[]; bestOf: number; isHost: boolean;
   onNext: () => void; onRematch: () => void; onChangeGame: () => void; onEnd: () => void;
 }) {
@@ -297,7 +303,9 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
   const sub = matchOver && bestOf > 1 ? `${duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`}${champion ? "" : `. ${last}`}` : reason;
 
   // Celebrate when I won (the round, or the whole match).
-  const iWon = !!star && (star.playerId === myId || (matchOver && champion?.playerId === myId));
+  // A team win (e.g. Imposter's crew) celebrates every member, unless a match champion says otherwise.
+  const team = !(matchOver && bestOf > 1) && !roundWinner && winners?.length ? seats.filter((s) => winners.includes(s.playerId)) : null;
+  const iWon = (!!star && (star.playerId === myId || (matchOver && champion?.playerId === myId))) || !!team?.some((s) => s.playerId === myId);
 
   if (hidden) {
     return (
@@ -311,7 +319,7 @@ function ResultCard({ seats, winner, reason, headline, myId, matchOver, champion
       {iWon && <Confetti />}
       <div className="card pop-in w-full max-w-sm p-6 text-center">
         <div className="mb-2 flex flex-wrap justify-center gap-2">
-          {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : seats.map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
+          {star ? <Sprite sprite={star.sprite} color={star.color} size={88} bounce /> : (team ?? seats).map((s) => <Sprite key={s.playerId} sprite={s.sprite} color={s.color} size={duel ? 64 : 40} bounce />)}
         </div>
         <h2 id="result-title" className="font-display text-3xl font-bold">{title}</h2>
         {sub && <p className="mt-1 text-ink-soft">{sub}</p>}

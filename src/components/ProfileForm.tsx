@@ -129,19 +129,19 @@ export function ProfileForm({ code, players, isHost, conflict, busy, onSubmit }:
 
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-2 font-display text-xl font-semibold">Character</legend>
-          <div className="grid grid-cols-5 gap-2 sm:gap-3">
+          <div className="grid grid-cols-5 gap-1.5 sm:gap-3">
             {SPRITES.map((s) => (
               <button
                 key={s.id}
                 type="button"
                 onClick={() => setSprite(s.id)}
                 aria-pressed={sprite === s.id}
-                className={`flex flex-col items-center rounded-2xl border-[3px] border-ink px-1 py-2 transition-transform ${
+                className={`flex min-w-0 flex-col items-center rounded-2xl border-[3px] border-ink px-0 py-2 transition-transform sm:px-1 ${
                   sprite === s.id ? "bg-butter" : "bg-paper hover:-translate-y-0.5"
                 }`}
               >
                 <Sprite sprite={s.id} color={activeColor} size={44} bounce={sprite === s.id} />
-                <span className="text-xs font-bold sm:text-sm">{s.name}</span>
+                <span className="max-w-full truncate text-[10px] font-bold tracking-tighter min-[400px]:text-xs sm:text-sm sm:tracking-normal">{s.name}</span>
               </button>
             ))}
           </div>

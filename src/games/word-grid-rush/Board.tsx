@@ -42,6 +42,7 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 
 export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online }: BoardProps<State, Move, Seats>) {
   const { size, tiles, minLen } = state;
+  // (Two players get the taller seat cards above the board, so the grid leaves room for them.)
   const playing = mySeat !== null;
   const me: Seat | null = playing ? seats[mySeat] : null;
   const myHex = me ? getColor(me.color).hex : "#4DABF7";
@@ -321,7 +322,7 @@ export function Board({ state, seats, myId, mySeat, sendMove, sendSignal, onSign
       {seats.length > 1 && <Standings seats={seats} myId={myId} state={state} peers={peers} mine={playing ? { count: found.length, score: myScore } : null} over={!!outcome} />}
 
       <div className="flex flex-col items-center gap-3 lg:flex-row lg:items-start lg:justify-center">
-        <div className="flex w-full flex-col items-center gap-2" style={{ maxWidth: outcome ? "min(100%, 420px)" : "min(100%, 560px, max(280px, calc(100dvh - 330px)))" }}>
+        <div className="flex w-full flex-col items-center gap-2" style={{ maxWidth: outcome ? "min(100%, 420px)" : `min(100%, 560px, max(280px, calc(100dvh - ${seats.length === 2 ? 390 : 330}px)))` }}>
           <div className="card flex min-h-14 w-full items-center gap-2 px-3 py-1.5 font-display font-semibold">
             <span className={`min-w-14 tabular-nums text-xl ${hurry ? "text-berry-dark" : ""}`} aria-label="Time left">
               <span className={hurry ? "wgr-hurry" : ""}>{outcome ? "0:00" : fmtClock(left)}</span>

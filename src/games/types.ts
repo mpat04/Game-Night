@@ -63,6 +63,11 @@ export type BoardProps<S, M, T extends Seats = [Seat, Seat]> = {
   opponentOnline: boolean;
   /** playerIds of seated players who are still in the lobby. */
   online: string[];
+  /**
+   * Keep the result card (and its confetti) back while the board plays its own
+   * ending, e.g. a vote count. Pass false when done; it also resets every round.
+   */
+  holdResult?: (hold: boolean) => void;
 };
 
 export interface GameDefinition<S, M, T extends Seats = [Seat, Seat]> {

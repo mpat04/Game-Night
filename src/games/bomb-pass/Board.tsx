@@ -48,7 +48,7 @@ function readArrival(key: string): number | null {
   try { const v = Number(sessionStorage.getItem(key)); return v > 0 ? v : null; } catch { return null; }
 }
 
-export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey, outcome, online }: Props) {
+export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey, outcome, online, holdResult }: Props) {
   const playing = mySeat !== null;
   const visibleFuse = settings.showFuse === true;
   const passKey = `${state.bomb}:${state.passes}`;
@@ -127,6 +127,11 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, roundKey
     const t = setTimeout(() => setFinal(false), FINAL_MS);
     return () => clearTimeout(t);
   }, [final]);
+  // The result card waits for the last BOOM.
+  useEffect(() => {
+    holdResult?.(final);
+  }, [final, holdResult]);
+  useEffect(() => () => holdResult?.(false), [holdResult]);
   const finalSeat = final && state.lastBoom ? seats.find((s) => s.playerId === state.lastBoom!.player) : null;
 
   const tension = !paused && (visibleFuse || iHold) ? leftNow : null;
@@ -239,7 +244,9 @@ function HolderPanel({ state, prompt, seats, myId, onPass, hot }: {
 
   const wrong = (msg: string) => {
     setErr((e) => ({ msg, n: (e?.n ?? 0) + 1 }));
-    inputRef.current?.focus();
+    // Keep the word to fix a typo, but selected, so just typing a new one replaces it.
+    // (The form remounts to replay the shake, so look the input up after that render.)
+    requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.select(); });
   };
 
   const submit = (raw = text) => {
