@@ -27,7 +27,7 @@ function load(key: string): Saved | null {
   try { return JSON.parse(sessionStorage.getItem(key) ?? "null"); } catch { return null; }
 }
 
-export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online }: BoardProps<State, Move, Seats>) {
+export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSignal, onSignal, roundKey, outcome, online, holdResult }: BoardProps<State, Move, Seats>) {
   const { size, cells, exit, dist } = state;
   const playing = mySeat !== null;
   const showOpp = settings.showOpponent === true;
@@ -117,6 +117,15 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
       sendMove({ type: "stop", dist: dist[posRef.current.y * size + posRef.current.x] });
     }
   }, [playing, myRec, outcome, firstOut, myIdx, exit, started, goAt, timeUp, dist, size, sendMove]);
+
+  // Let the flag burst play and everyone's final spot show for a moment before the result card.
+  const over = !!outcome;
+  useEffect(() => {
+    if (!over || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    holdResult?.(true);
+    const t = setTimeout(() => holdResult?.(false), 1500);
+    return () => { clearTimeout(t); holdResult?.(false); };
+  }, [over, holdResult]);
 
   const onlineKey = online.join(",");
   // Time's up but someone left the lobby: report their last known spot so the round can end.
@@ -449,7 +458,7 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
     status = (
       <div className="flex w-full items-center justify-between gap-2">
         <span className={`tabular-nums ${hurry ? "text-berry-dark" : ""}`}>
-          {limitMs ? "⏳ " : "⏱ "}{started ? clock(shown, !!limitMs) : clock(limitMs, true)}
+          {limitMs ? "⏳ " : "⏱ "}{clock(started ? shown : limitMs, !!limitMs)}
         </span>
         {solo ? (
           <span className="truncate text-sm text-ink-soft">{best !== null ? `Best ${fmtTime(best)}` : "Solo time trial"}</span>
@@ -499,8 +508,8 @@ export function Board({ state, settings, seats, myId, mySeat, sendMove, sendSign
                 fill="none" stroke={lighten(myHex, 0.25)} strokeWidth={Math.max(3, cell * 0.26)} strokeLinecap="round" strokeLinejoin="round" opacity={0.75}
               />
             )}
-            <ExitFlag x={pad + ex * cell} y={pad + ey * cell} cell={cell} waving={myIdx === exit && playing} />
-            {myIdx === exit && playing && started && (
+            <ExitFlag x={pad + ex * cell} y={pad + ey * cell} cell={cell} waving={(myIdx === exit && playing) || Object.values(state.recs).some((r) => r.kind === "finish")} />
+            {((myIdx === exit && playing && started) || Object.values(state.recs).some((r) => r.kind === "finish")) && (
               <g className="mm-burst" style={{ transformOrigin: `${pad + (ex + 0.5) * cell}px ${pad + (ey + 0.5) * cell}px` }} pointerEvents="none">
                 {Array.from({ length: 10 }, (_, k) => {
                   const a = (k / 10) * Math.PI * 2;
