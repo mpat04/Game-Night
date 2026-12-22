@@ -57,8 +57,11 @@ export function LobbyView({ code, lobby }: { code: string; lobby: Lobby }) {
     ...game,
     actions: { ...game.actions, nextRound: asHost(game.actions.nextRound), rematch: asHost(game.actions.rematch), end: asHost(game.actions.end) },
   };
+  // Remember the host's name, so "Mit left" still reads right once they're gone (even if they were only watching).
+  const [hostName, setHostName] = useState<string | null>(null);
+  if (host && host.nickname !== hostName) setHostName(host.nickname);
   const hostNote = !actingHost && nextHost
-    ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? "The host"} left. ${nextHost.nickname} picks what's next.`
+    ? `${game.session?.seats.find((x) => x.playerId === hostId)?.nickname ?? hostName ?? "The host"} left. ${nextHost.nickname} picks what's next.`
     : !actingHost && host ? `Waiting for ${host.nickname}…` : null;
 
   // Coming from the (long) setup form on a phone, out of a game, or into a different
