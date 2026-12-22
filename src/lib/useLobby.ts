@@ -229,6 +229,16 @@ export function useLobby(code: string) {
     return () => clearTimeout(t);
   }, [phase, presenceReady, hostPresent, hostId, senior, me, backend, code, applyResult]);
 
+  /** Take over right away (no grace period) from a host who is gone, e.g. to start the next round. */
+  const takeHost = useCallback(async () => {
+    const id = idRef.current;
+    if (!id) return false;
+    const r = applyResult(await backend.claimHost(code, id, hostId));
+    if (r.status !== "ok" || r.host_id !== id.playerId) return false;
+    await roomRef.current?.send({ type: "refresh" });
+    return true;
+  }, [applyResult, backend, code, hostId]);
+
   const updateMe = useCallback(async (patch: Partial<PlayerPresence>) => {
     if (!meRef.current) return;
     const next = { ...meRef.current, ...patch };
@@ -261,6 +271,7 @@ export function useLobby(code: string) {
       } catch { /* leaving anyway */ }
     },
     refresh,
+    takeHost,
     sendGame: (msg: unknown) => roomRef.current?.send({ type: "game", msg }),
   };
 
@@ -272,5 +283,8 @@ export function useLobby(code: string) {
 
   const othersFull = accepted.filter((p) => p.playerId !== myId).length >= MAX_PLAYERS;
 
-  return { phase, lobby, players: accepted, me, isHost, connected, conflict, error, presenceReady, othersFull, backendKind: backend.kind, actions, subscribeGame, myId };
+  // While the host is missing: who takes over (the longest-present player).
+  const nextHost = phase === "lobby" && presenceReady && !hostPresent ? senior : null;
+
+  return { phase, lobby, players: accepted, nextHost, me, isHost, connected, conflict, error, presenceReady, othersFull, backendKind: backend.kind, actions, subscribeGame, myId };
 }

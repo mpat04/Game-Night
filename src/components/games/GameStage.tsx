@@ -8,11 +8,13 @@ import type { PlayerPresence } from "@/lib/backend";
 import { getColor } from "@/lib/colors";
 
 /** The match screen everyone in the lobby sees: the seated players play, the rest watch. */
-export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }: {
+export function GameStage({ api, players, myId, isHost, hostNote, onChangeGame, onLeave }: {
   api: GameSessionApi;
   players: PlayerPresence[];
   myId: string;
   isHost: boolean;
+  /** For non-hosts: who decides what happens next (e.g. "Mit left. Ava picks what's next."). */
+  hostNote?: string | null;
   onChangeGame: () => void;
   onLeave?: () => void;
 }) {
@@ -137,6 +139,7 @@ export function GameStage({ api, players, myId, isHost, onChangeGame, onLeave }:
           wins={score.wins}
           bestOf={session.bestOf}
           isHost={isHost}
+          hostNote={hostNote}
           onNext={() => actions.nextRound(presentIds)}
           onRematch={rematch}
           onChangeGame={onChangeGame}
@@ -282,9 +285,9 @@ function SeatCard({ seat, wins, showWins, isMe, turn, online, align }: {
   );
 }
 
-function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, onNext, onRematch, onChangeGame, onEnd }: {
+function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver, champion, wins, bestOf, isHost, hostNote, onNext, onRematch, onChangeGame, onEnd }: {
   seats: Seat[]; winner: string | null; winners?: string[]; reason?: string; headline?: string; myId: string; matchOver: boolean; champion: Seat | null;
-  wins: number[]; bestOf: number; isHost: boolean;
+  wins: number[]; bestOf: number; isHost: boolean; hostNote?: string | null;
   onNext: () => void; onRematch: () => void; onChangeGame: () => void; onEnd: () => void;
 }) {
   const [hidden, setHidden] = useState(false);
@@ -296,9 +299,10 @@ function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver,
     ? champion ? (champion.playerId === myId ? "You win the match!" : `${champion.nickname} wins the match!`) : "Match tied!"
     : star ? (star.playerId === myId ? "You win!" : `${star.nickname} wins!`) : "It's a draw!";
   const duel = seats.length === 2;
+  const who = (s: Seat) => (s.playerId === myId ? "You" : s.nickname);
   const scoreLine = duel
-    ? `${seats[0].nickname} ${wins[0]} – ${wins[1]} ${seats[1].nickname}`
-    : seats.map((s, i) => ({ s, w: wins[i] })).sort((a, b) => b.w - a.w).map(({ s, w }) => `${s.nickname} ${w}`).join(" · ");
+    ? `${who(seats[0])} ${wins[0]} – ${wins[1]} ${who(seats[1])}`
+    : seats.map((s, i) => ({ s, w: wins[i] })).sort((a, b) => b.w - a.w).map(({ s, w }) => `${who(s)} ${w}`).join(" · ");
   const last = roundWinner ? `${roundWinner.playerId === myId ? "You" : roundWinner.nickname} took the last round.` : "The last round was a draw.";
   const sub = matchOver && bestOf > 1 ? `${duel ? `Final score ${wins[0]}–${wins[1]}` : `Final score: ${scoreLine}`}${champion ? "" : `. ${last}`}` : reason;
 
@@ -338,7 +342,7 @@ function ResultCard({ seats, winner, winners, reason, headline, myId, matchOver,
               </div>
             </>
           ) : (
-            <p className="font-display text-ink-soft">{iAmIn ? "Waiting for the host…" : "The host picks what's next."}</p>
+            <p className="font-display text-ink-soft">{hostNote ?? (iAmIn ? "Waiting for the host…" : "The host picks what's next.")}</p>
           )}
           <button className="text-sm font-bold text-ink-soft underline" onClick={() => setHidden(true)}>See the board</button>
         </div>
