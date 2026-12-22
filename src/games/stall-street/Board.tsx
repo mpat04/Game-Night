@@ -232,6 +232,7 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           if (!give.length) { text = `${text} You have no stall in an unlit lane to offer.`; break; }
           if (!from.length) { text = `${text} Nobody has one to offer right now.`; break; }
           if (aim.stall === undefined || !from.some((f) => f.ids.includes(aim.stall!))) {
+            text = `${text} First pick the stall you want, then one of yours to give.`;
             groups = from.map(({ p, ids }) => stallChoices(p, ids, (id) => setPicked({ card, aim: { seat: p, stall: id } })));
           } else {
             text = `Give which stall for ${cardOf(state, aim.stall)?.name}?`;
