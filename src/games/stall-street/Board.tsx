@@ -446,6 +446,13 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
       </div>
 
       <div className={duel ? "grid gap-3 sm:grid-cols-2" : "contents"}>
+      {/* My own street sits right under the window, so the tray never hides it behind a crowd. */}
+      {me !== null && (
+        <div className={`card flex flex-col gap-2 p-3 ${amOut ? "opacity-60" : ""}`}>
+          <div className="flex items-center gap-2 font-display font-semibold">Your street {status(me)}</div>
+          {lanesOf(me, narrow ? 40 : 48)}
+        </div>
+      )}
       <div className={`grid gap-2 ${others.length === 1 ? "" : others.length === 3 || others.length > 4 ? "grid-cols-2 sm:grid-cols-3" : "grid-cols-2"}`}>
         {others.map((seat) => {
           const hit = seatTargets.get(seat);
@@ -469,13 +476,6 @@ function StreetBoard({ state, seats: humanSeats, myId, mySeat, roundKey, moveCou
           );
         })}
       </div>
-
-      {me !== null && (
-        <div className={`card flex flex-col gap-2 p-3 ${amOut ? "opacity-60" : ""}`}>
-          <div className="flex items-center gap-2 font-display font-semibold">Your street {status(me)}</div>
-          {lanesOf(me, narrow ? 40 : 48)}
-        </div>
-      )}
 
       </div>
 
