@@ -16,7 +16,12 @@ export type SpriteId =
   | "octopus"
   | "alien"
   | "penguin"
-  | "mushroom";
+  | "mushroom"
+  | "bunny"
+  | "panda"
+  | "owl"
+  | "pig"
+  | "axolotl";
 
 type SpriteDef = { id: SpriteId; name: string; rows: string[] };
 
@@ -199,6 +204,96 @@ const RAW: SpriteDef[] = [
       "..owww",
       "...ooo",
       "......",
+    ],
+  },
+  {
+    id: "bunny",
+    name: "Bunny",
+    rows: [
+      "..oo..",
+      ".ocpo.",
+      ".ocpo.",
+      ".ocpo.",
+      ".occoo",
+      "occccc",
+      "ocwkcc",
+      "ockkcc",
+      "opcccp",
+      "occcww",
+      ".occcc",
+      "..oooo",
+    ],
+  },
+  {
+    id: "panda",
+    name: "Panda",
+    rows: [
+      ".oo...",
+      "occo..",
+      "occooo",
+      ".owwww",
+      "owwwww",
+      "owccww",
+      "occkww",
+      "occcww",
+      "opwwwk",
+      "owwwww",
+      ".owwww",
+      "..oooo",
+    ],
+  },
+  {
+    id: "owl",
+    name: "Owl",
+    rows: [
+      "oo....",
+      "ocoooo",
+      "occccc",
+      "owwwwc",
+      "owkkwc",
+      "owkkwy",
+      "ocwwcy",
+      "occlll",
+      "occlcl",
+      "occlll",
+      ".occll",
+      "..oyyo",
+    ],
+  },
+  {
+    id: "pig",
+    name: "Pig",
+    rows: [
+      "......",
+      "ooo...",
+      "opcooo",
+      "occccc",
+      "occccc",
+      "ocwkcc",
+      "ockkcc",
+      "occlll",
+      "opclkl",
+      "occlll",
+      ".occcc",
+      "..oooo",
+    ],
+  },
+  {
+    id: "axolotl",
+    name: "Axolotl",
+    rows: [
+      "......",
+      "pp.ooo",
+      ".poccc",
+      "..occc",
+      "ppowkc",
+      ".pokkc",
+      "..occc",
+      "ppopcc",
+      ".pockc",
+      "..occk",
+      "..olll",
+      "...ooo",
     ],
   },
 ];
