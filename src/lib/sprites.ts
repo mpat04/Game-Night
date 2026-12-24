@@ -21,7 +21,7 @@ export type SpriteId =
   | "panda"
   | "owl"
   | "pig"
-  | "axolotl";
+  | "monkey";
 
 type SpriteDef = { id: SpriteId; name: string; rows: string[] };
 
@@ -279,19 +279,19 @@ const RAW: SpriteDef[] = [
     ],
   },
   {
-    id: "axolotl",
-    name: "Axolotl",
+    id: "monkey",
+    name: "Monkey",
     rows: [
       "......",
-      "pp.ooo",
-      ".poccc",
+      "...ooo",
       "..occc",
-      "ppowkc",
-      ".pokkc",
-      "..occc",
-      "ppopcc",
-      ".pockc",
-      "..occk",
+      ".occcc",
+      "oocllc",
+      "opclkl",
+      "opclkl",
+      "oolllk",
+      ".olkll",
+      ".ollkk",
       "..olll",
       "...ooo",
     ],
