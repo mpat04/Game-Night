@@ -44,7 +44,7 @@ export default function Home() {
       <div className="mb-4 flex flex-wrap justify-center gap-1 sm:mb-6 sm:gap-2" aria-hidden>
         {SPRITE_IDS.map((id, i) => (
           <div key={id} className="pop-in wiggle" style={{ animationDelay: `${i * 60}ms` }}>
-            <Sprite sprite={id} color={PLAYER_COLORS[i].id} size={44} bounce title="" className="size-[30px] sm:size-11" />
+            <Sprite sprite={id} color={PLAYER_COLORS[i % PLAYER_COLORS.length].id} size={44} bounce title="" className="size-[30px] sm:size-11" />
           </div>
         ))}
       </div>

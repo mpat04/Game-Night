@@ -47,7 +47,7 @@ Once everyone is in, the **host** picks a game from a **catalog**. The catalog w
 | `src/app/[code]/page.tsx` | A lobby's page (join screen, then the lobby) |
 | `src/lib/useLobby.ts` | Lobby state: joining, presence, host hand-off, heartbeats, host actions |
 | `src/lib/backend/` | Supabase backend, plus a local single-browser backend for development |
-| `src/lib/sprites.ts` | The 10 pixel-art characters |
+| `src/lib/sprites.ts` | The 15 pixel-art characters |
 | `supabase/migrations/` | Database tables and functions |
 
 ## Running locally
