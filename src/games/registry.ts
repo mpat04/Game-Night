@@ -4,6 +4,7 @@ import { fleetHunt } from "./fleet-hunt";
 import { imposter } from "./imposter";
 import { cambio } from "./cambio";
 import { crazyEights } from "./crazy-eights";
+import { deepDive } from "./deep-dive";
 import { mirrorMaze } from "./mirror-maze";
 import { stackDuel } from "./stack-duel";
 import { snakeArena } from "./snake-arena";
@@ -17,7 +18,7 @@ import { wordGridRush } from "./word-grid-rush";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type AnyGame = GameDefinition<any, any, any>;
 
-export const GAMES: AnyGame[] = [ticTacTwist, fleetHunt, mirrorMaze, stackDuel, cambio, crazyEights, spoons, stallStreet, wordGridRush, bombPass, snakeArena, imposter, triviaShowdown];
+export const GAMES: AnyGame[] = [ticTacTwist, fleetHunt, mirrorMaze, stackDuel, cambio, crazyEights, spoons, stallStreet, wordGridRush, bombPass, snakeArena, imposter, triviaShowdown, deepDive];
 
 export function getGame(id: string): AnyGame | undefined {
   return GAMES.find((g) => g.id === id);
